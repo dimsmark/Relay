@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relay conversation</title><link rel="icon" href="/icon.svg">
+<style>
+:root{color-scheme:light;font:15px/1.55 "Segoe UI",system-ui,sans-serif;color:#1d1b22;background:#fff}
+body{max-width:46rem;margin:2rem auto;padding:0 1.2rem}
+header{border-bottom:2px solid #1d1b22;margin-bottom:1.4rem;padding-bottom:.6rem}
+header h1{font-size:1.5rem;margin:0 0 .3rem}header p{margin:0;color:#5b5666;font-size:.85rem}
+.bar{position:sticky;top:0;background:#f4f1f8;border:1px solid #ddd6e8;border-radius:.6rem;padding:.6rem .8rem;margin-bottom:1.2rem;display:flex;gap:.8rem;align-items:center;font-size:.9rem}
+.bar button{font:inherit;padding:.35rem .9rem;border-radius:.45rem;border:1px solid #8a7fa6;background:#fff;cursor:pointer}
+article{break-inside:auto;margin:0 0 1.3rem;padding-left:.8rem;border-left:4px solid var(--agent,#bbb)}
+article h2{font-size:1rem;margin:0 0 .3rem;display:flex;gap:.5rem;align-items:baseline;flex-wrap:wrap}
+article h2 small{font-weight:normal;color:#6b6578;font-size:.8rem}
+.tag{font-size:.72rem;font-weight:600;border:1px solid #ccc;border-radius:1rem;padding:0 .45rem;color:#4b4558}
+.md pre{background:#f6f5f9;border:1px solid #e3dfeb;border-radius:.4rem;padding:.6rem;white-space:pre-wrap;word-break:break-word;font-size:.82rem}
+.md code{font-family:Consolas,monospace;font-size:.88em;background:#f1eef6;padding:0 .2em;border-radius:.2em}
+.md pre code{background:none;padding:0}
+.md img,.files img{max-width:100%;max-height:22rem;border:1px solid #ddd;border-radius:.3rem}
+.md table{border-collapse:collapse}.md td,.md th{border:1px solid #ccc;padding:.2rem .5rem}
+.md blockquote{border-left:3px solid #ccc;margin:.4rem 0;padding-left:.7rem;color:#555}
+.copy,.remote-image span{display:none}.remote-image{border:1px dashed #aaa;background:none;font:inherit;padding:.2rem .5rem}
+.files{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0}.files span{font-size:.8rem;border:1px solid #ccc;border-radius:.3rem;padding:.15rem .4rem}
+.err{color:#9b1c1c;font-size:.88rem}.changed{font-size:.8rem;color:#5b5666}
+@media print{.bar{display:none}body{margin:0;max-width:none}article{border-left-width:3px}}
+</style></head>
+<body>
+<div class="bar" id="bar"><span id="status">Preparing…</span><button type="button" id="print" hidden>Print or save as PDF</button></div>
+<header><h1 id="title">Relay conversation</h1><p id="meta"></p></header>
+<main id="messages"></main>
+<script type="module" src="/print.js"></script>
+</body></html>

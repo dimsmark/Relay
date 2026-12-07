@@ -1,0 +1,9 @@
+{
+  "version": "26.14.0",
+  "platform": "win-x64",
+  "url": "https://nodejs.org/dist/v26.14.0/win-x64/node.exe",
+  "sha256": "14c768f33959dd5678c37be4d8c31784f6821dedd3b7fe49831858d6d1345623",
+  "checksumSource": "https://nodejs.org/dist/v26.14.0/SHASUMS256.txt",
+  "licenseUrl": "https://raw.githubusercontent.com/nodejs/node/v26.14.0/LICENSE",
+  "licenseSha256": "8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c"
+}

@@ -1,0 +1,7 @@
+.relay/
+
+# Private uploads and local development records
+/relay-attachments/
+/desktop/evidence/
+/desktop/HANDOFF.md
+/docs/

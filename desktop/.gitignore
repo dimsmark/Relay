@@ -1,0 +1,7 @@
+/target/
+/app/target/
+/app/gen/
+/resources/
+/cache/
+/evidence/
+/node_modules/

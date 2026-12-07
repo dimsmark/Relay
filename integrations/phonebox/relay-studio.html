@@ -1,0 +1,140 @@
+<!-- Relay Studio for PhoneBox's Custom HTML widget. Display only: it reads the pushed value "relay-studio" through
+     window.phonebox and draws it. It makes no requests (see the policy below) and puts data on screen as text only. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<style>
+:root{--claude:#f3ab81;--codex:#b7a1f6;--bg:#15131c;--ink:#efeaf6;--dim:#9a93a8;--line:#2c2838;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:500 clamp(10px,3.4vmin,15px)/1.25 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#app{position:relative;display:flex;flex-direction:column;height:100%;padding:2.2vmin 2.6vmin;gap:1.6vmin;transition:opacity .3s,filter .3s}
+#app.stale .room,#app.stale #stages{opacity:.45;filter:grayscale(.8)}
+header{display:flex;align-items:center;gap:1.4vmin;min-height:0;flex-shrink:0}
+header b{font-size:1.1em;letter-spacing:.02em}
+#flow{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#stages{display:flex;gap:.8vmin;flex-wrap:wrap;margin-left:auto;justify-content:flex-end}
+.chip{border:1px solid var(--line);border-radius:999px;padding:.15em .6em;font-size:.82em;color:var(--dim);white-space:nowrap}
+.chip.done{color:var(--ink);opacity:.7}.chip.done::before{content:"✓ "}
+.chip.running{color:#15131c;background:var(--c,#8fd4b7);border-color:transparent;font-weight:700}
+.room{flex:1;display:flex;gap:2.6vmin;min-height:0}
+.desk{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;border-radius:2vmin;
+  background:linear-gradient(#1d1a27,#191623);border:1px solid var(--line);padding:1.4vmin;min-width:0}
+.visual{flex:1 1 0;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.portrait,.helper{image-rendering:pixelated;image-rendering:crisp-edges;flex:none}
+.desk .txt{max-width:100%;min-width:0;text-align:center}
+.who{font-weight:700;color:var(--c)}
+.what{color:var(--dim);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.working .what{color:var(--ink)}
+.helpers{position:absolute;top:1.2vmin;right:1.4vmin;display:flex;gap:.6vmin;align-items:flex-end;color:var(--dim);font-size:.8em}
+.helper{width:22px;height:24px}
+footer{display:flex;gap:1.6vmin;color:var(--dim);font-size:.86em;white-space:nowrap}
+#counts{overflow:hidden;text-overflow:ellipsis}#age{margin-left:auto}
+#note{position:absolute;left:0;right:0;top:40%;margin:auto;width:max-content;max-width:90%;text-align:center;padding:.6em 1em;border-radius:1em;
+  background:#2c2838ee;border:1px solid #4a4458;font-weight:600;display:none}
+#app.stale #note,#app.empty #note,#app.offline #note{display:block}
+#app.empty .room,#app.empty #stages{visibility:hidden}
+.needs{color:#f3c26b}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+@media (max-aspect-ratio:3/4){.room{flex-direction:column;order:2}header{flex-wrap:wrap}#stages{flex-basis:100%;margin-left:0;justify-content:flex-start}
+  #note{position:static;order:1;flex-shrink:0}footer{order:3}}
+</style>
+<div id="app" class="empty">
+  <header><b>Relay</b><span id="flow"></span><div id="stages"></div></header>
+  <div class="room"></div>
+  <footer><span id="counts"></span><span id="age"></span></footer>
+  <div id="note">Waiting for Relay…</div>
+</div>
+<template id="desk"><div class="desk"><div class="helpers"></div>
+  <div class="visual"><canvas class="portrait" width="96" height="80" aria-hidden="true"></canvas></div>
+  <div class="txt"><div class="who"></div><div class="what"></div></div></div></template>
+<script>
+(function(){
+  /* STUDIO_SPRITES */
+  var KEY='relay-studio', STALE_MS=75000, AGENTS=[['claude','Claude Code'],['codex','Codex']];
+  var app=document.getElementById('app'), room=app.querySelector('.room'), desks={}, actors={}, item=null;
+  var reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  AGENTS.forEach(function(a){
+    var d=document.getElementById('desk').content.firstElementChild.cloneNode(true);
+    d.style.setProperty('--c','var(--'+a[0]+')'); d.querySelector('.who').textContent=a[1]; room.appendChild(d); desks[a[0]]=d;
+    actors[a[0]]=document.createElement('canvas');
+  });
+  function text(el,t){ if(el.textContent!==t) el.textContent=t; }
+  function dur(ms){ var m=Math.max(0,Math.round(ms/60000)); return m<1?'just started':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'; }
+  function ago(ms){ var s=Math.max(0,Math.round(ms/1000)); return s<60?s+' s ago':s<3600?Math.round(s/60)+' min ago':Math.round(s/3600)+' h ago'; }
+  function clock(t){ var d=new Date(t); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
+  function num(n){ n=Number(n); return isFinite(n)&&n>0?Math.floor(n):0; }
+  function render(){
+    var r=item&&item.data&&item.data.relay, now=Date.now();
+    var age=item?Math.max(0,now-Number(item.at||0)):0, stale=!!r&&r.online!==false&&age>STALE_MS;
+    app.className=!r?'empty':r.online===false?'offline':stale?'stale':'';
+    var note=app.querySelector('#note');
+    if(!r) text(note,'Waiting for Relay… Relay sends its status here while it runs on the PC.');
+    else if(r.online===false) text(note,'Relay is offline on the PC');
+    else if(stale) text(note,'No update from Relay for '+ago(age).replace(' ago','')+' · last known picture');
+    text(app.querySelector('#age'),item?'Updated '+ago(age):'');
+    if(!r) return;
+    var agents=r.agents||{};
+    AGENTS.forEach(function(a){
+      var s=agents[a[0]]||{}, d=desks[a[0]], live=r.online!==false&&!stale;
+      var state=!s.online||r.online===false?'offline':s.limited?'limited':s.working&&live?'working':'idle';
+      d.className='desk '+state; d.dataset.state=state;
+      var what=state==='offline'?'Offline':state==='limited'?'Usage limit'+(s.resetAt?' · back '+clock(s.resetAt):''):
+        s.working?String(s.stage||'Working')+(s.stopping?' · stopping':'')+(s.since&&live?' · '+dur(now-s.since):''):'Idle';
+      if(s.working&&num(s.tasks)>1) what+=' · ×'+num(s.tasks);
+      text(d.querySelector('.what'),what);
+      var h=d.querySelector('.helpers'), n=state==='working'?num(s.helpers):0, key=String(n);
+      if(h.dataset.n!==key){ h.dataset.n=key; h.textContent='';
+        for(var i=0;i<Math.min(n,3);i++){ var f=document.createElement('canvas'); f.className='helper'; f.setAttribute('aria-hidden','true'); h.appendChild(f); }
+        if(n>3){ var more=document.createElement('span'); more.textContent='+'+(n-3); h.appendChild(more); }
+        h.title=n?n+' helper'+(n===1?'':'s'):''; h.setAttribute('aria-label',h.title); h.setAttribute('role','img'); }
+    });
+    if(!document.hidden) drawSprites(performance.now());
+    text(app.querySelector('#flow'),r.workflow?String(r.workflow):'');
+    var st=app.querySelector('#stages'), sig=JSON.stringify(r.stages||[]);
+    if(st.dataset.sig!==sig){ st.dataset.sig=sig; st.textContent='';
+      (r.stages||[]).forEach(function(x){ var c=document.createElement('span'); c.className='chip '+(x.status==='done'||x.status==='running'?x.status:'');
+        if(x.agent==='claude'||x.agent==='codex') c.style.setProperty('--c','var(--'+x.agent+')'); c.textContent=String(x.stage||''); st.appendChild(c); }); }
+    var parts=[], needs=num(r.attention)+num(r.asking);
+    parts.push(num(r.running)?num(r.running)+' running':'Nothing running');
+    if(num(r.waiting)) parts.push(num(r.waiting)+' waiting');
+    var counts=app.querySelector('#counts'); counts.textContent=parts.join(' · ');
+    if(needs){ var b=document.createElement('span'); b.className='needs'; b.textContent=' · '+needs+' need'+(needs===1?'s':'')+' you'; counts.appendChild(b); }
+  }
+  // Keep the actual 22 x 24 Studio portraits intact, scaled by whole pixels.
+  function fitSprites(){
+    AGENTS.forEach(function(a){
+      var c=desks[a[0]].querySelector('.portrait'), box=c.parentElement;
+      var scale=Math.max(1,Math.floor(Math.min(box.clientWidth/96,box.clientHeight/80)));
+      c.style.width=(96*scale)+'px'; c.style.height=(80*scale)+'px';
+    });
+  }
+  function drawSprites(t){
+    var frozen=reduced.matches||app.className==='stale'||app.className==='offline'||app.className==='empty';
+    AGENTS.forEach(function(a){
+      var id=a[0],d=desks[id],state=d.dataset.state||'offline',working=state==='working';
+      var c=d.querySelector('.portrait'),g=c.getContext('2d');
+      g.clearRect(0,0,96,80);g.imageSmoothingEnabled=false;
+      function rect(x,y,w,h,color){g.fillStyle=color;g.fillRect(x,y,w,h);}
+      // Pixel desk and monitor; the portrait uses the same poses as the full Studio.
+      rect(59,31,29,22,'#302a40');rect(61,33,25,17,working?people[id].dark:'#211d2d');
+      rect(63,36,14,1,working?people[id].light:'#474056');rect(63,39,10,1,working?people[id].base:'#474056');
+      rect(71,53,5,10,'#474056');rect(65,62,17,2,'#302a40');
+      if(state!=='offline'){
+        drawPerson(actors[id],id,frozen?0:t,false,working,state==='limited'?'sleep':working?'sit':'stand');
+        g.globalAlpha=state==='limited'?.55:1;
+        g.drawImage(actors[id],13,20,44,48);g.globalAlpha=1;
+      }
+      rect(7,68,83,3,'#574b65');rect(9,71,79,3,'#302a40');rect(13,74,3,6,'#302a40');rect(82,74,3,6,'#302a40');
+      Array.prototype.forEach.call(d.querySelectorAll('.helper'),function(h,i){drawPerson(h,id,frozen?0:t+i*610,false,true,'stand');});
+    });
+  }
+  var resize=new ResizeObserver(fitSprites);resize.observe(room);
+  function motionChanged(){if(!document.hidden) drawSprites(performance.now());}
+  reduced.addEventListener('change',motionChanged);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden) render();});
+  // Eight frames per second suffice for the Studio's 610 ms working/idle frames.
+  // Hidden frames do no canvas work; status text still refreshes once a second.
+  setInterval(function(){if(!document.hidden&&!reduced.matches&&app.className==='')drawSprites(performance.now());},125);
+  function take(push){ var next=push&&Object.prototype.hasOwnProperty.call(push,KEY)?push[KEY]:null; item=next&&typeof next==='object'?next:null; render(); }
+  if(window.phonebox) window.phonebox.on('push',take); else take(null);
+  setInterval(render,1000);
+})();
+</script>

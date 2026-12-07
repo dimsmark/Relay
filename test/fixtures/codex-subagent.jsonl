@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a23dad-bbf8-7962-8b12-a79cad436def"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll start one child agent to read the file.\n"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Child said: [No answer—the child agent failed to start.]"}}
+{"type":"turn.completed","usage":{"input_tokens":38882,"cached_input_tokens":19328,"cache_write_input_tokens":0,"output_tokens":179,"reasoning_output_tokens":104}}

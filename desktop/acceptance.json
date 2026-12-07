@@ -1,0 +1,13 @@
+{
+  "artifactSha256": null,
+  "checks": {
+    "nativeWindowKeyboardFolderPicker": "pending",
+    "realAgentInstallSignInCancel": "pending",
+    "realAgentWorkSteeringShutdown": "pending",
+    "cleanWindowsOfflineInstall": "pending",
+    "upgradeAndUninstallPreserveData": "pending",
+    "idleNetworkCapture": "pending",
+    "realPhoneAlerts": "pending",
+    "distributionNoticeReview": "pending"
+  }
+}

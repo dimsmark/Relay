@@ -1,0 +1,156 @@
+// Headless only: no visible windows, desktop input, provider login or real agent tasks.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import http from 'node:http';
+import {spawn} from 'node:child_process';
+import assert from 'node:assert/strict';
+const root=path.resolve(import.meta.dirname,'..');
+const out=path.join(import.meta.dirname,'evidence','agent-setup-ui');
+const temp=await fs.mkdtemp(path.join(os.tmpdir(),'relay setup browser '));
+const children=[],errors=[],results=[];let ws,occupant;
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn){for(let i=0;i<200;i++){const value=await fn();if(value)return value;await delay(100);}throw Error('Timed out');}
+function launch(file,args,options={}){const p=spawn(file,args,{cwd:root,windowsHide:true,stdio:'pipe',...options});children.push(p);return p;}
+try{
+  await fs.mkdir(out,{recursive:true});await fs.mkdir(path.join(temp,'project'));
+  const host=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',process.execPath,'--app-root',root,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project')]);
+  let log='',hostError='';host.stdout.on('data',b=>log+=b);host.stderr.on('data',b=>hostError+=b);
+  const backend=await until(()=>{if(host.exitCode!==null)throw Error(hostError);for(const line of log.split('\n')){try{const event=JSON.parse(line);if(event.event==='ready')return event.backend;}catch{}}});
+  const chromeDir=path.join(temp,'chrome');
+  const chrome=launch(process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',['--headless=new','--remote-debugging-port=0','--user-data-dir='+chromeDir,'--no-first-run','about:blank']);
+  const port=await until(async()=>{if(chrome.exitCode!==null)throw Error('Chrome exited');return fs.readFile(path.join(chromeDir,'DevToolsActivePort'),'utf8').then(v=>Number(v.split('\n')[0])).catch(()=>null);});
+  const target=await(await fetch('http://127.0.0.1:'+port+'/json/new?about:blank',{method:'PUT'})).json();
+  ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
+  let seq=0;const pending=new Map();
+  ws.onmessage=e=>{const d=JSON.parse(e.data);if(d.id){const p=pending.get(d.id);if(p){clearTimeout(p.timer);pending.delete(d.id);d.error?p.reject(Error(JSON.stringify(d.error))):p.resolve(d.result);}}if(d.method==='Runtime.exceptionThrown')errors.push(d.params.exceptionDetails);};
+  const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error(method+' timed out'));},15000);pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));});
+  const ev=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result?.value;};
+  const check=(name,value)=>{assert.ok(value,name);results.push(name);console.log('PASS '+name);};
+  await send('Runtime.enable');await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride',{width:1200,height:1000,deviceScaleFactor:1,mobile:false});
+  await send('Page.navigate',{url:backend.url});
+  await until(()=>ev('!!document.querySelector("#teamSetup[open]")'));
+  await ev('document.querySelector("#teamSetup").close();document.querySelector(".settingsBtn").click();');
+  await until(()=>ev('document.querySelectorAll(".agent-setup-row").length===2'));
+  check('both agent setup rows load',await ev('document.querySelectorAll(".agent-program").length===2'));
+  const selected=path.join(temp,'selected agent.cmd');
+  await fs.writeFile(path.join(temp,'selected.mjs'),"if(process.argv.includes('--version'))console.log('codex-cli 1.2.3');else console.error('Not logged in');process.exitCode=process.argv.includes('--version')?0:1;");
+  await fs.writeFile(selected,'@node "%~dp0\\selected.mjs" %*');
+  await ev('document.querySelector("[data-agent=codex] input").value='+JSON.stringify(selected)+';document.querySelector("[data-agent=codex] .agent-check").click();');
+  check('unsaved paths cannot be checked',await ev('document.querySelector("[data-agent=codex] .agent-status").textContent.includes("Save this path")'));
+  await ev('document.querySelector("[data-agent=codex] .agent-save").click()');
+  await until(()=>ev('document.querySelector("[data-agent=codex] .agent-status").textContent.includes("Path saved")'));
+  await ev('document.querySelector("[data-agent=codex] .agent-check").click()');
+  await until(()=>ev('document.querySelector("[data-agent=codex] .agent-status").textContent.includes("Sign-in needed")'));
+  check('selected CLI sign-in result is rendered',await ev('document.querySelector("[data-agent=codex] .agent-status").textContent.includes("1.2.3")'));
+  await ev('document.querySelector("[data-agent=codex] .agent-guide").open=true');
+  check('guide signs in with the selected entry point',await ev('document.querySelectorAll("[data-agent=codex] textarea")[1].value.includes('+JSON.stringify(path.join(temp,'selected.mjs'))+')'));
+  // Keep the system clipboard untouched; exercise success/failure using a page-local mock.
+  await ev('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copiedSetup=text;}}});Array.from(document.querySelectorAll("[data-agent=codex] .agent-guide button")).find(b=>b.textContent.includes("sign-in")).click()');
+  check('copy uses the displayed command',await ev('window.copiedSetup===document.querySelectorAll("[data-agent=codex] textarea")[1].value'));
+  await ev('navigator.clipboard.writeText=async()=>{throw Error("Clipboard denied")};document.querySelector("[data-agent=codex] .agent-guide button").click()');
+  await until(()=>ev('document.querySelector("[data-agent=codex] .agent-guide button").textContent.includes("Select and copy")'));
+  check('copy failure leaves a selectable command',await ev('document.activeElement.classList.contains("agent-command")'));
+  await ev('document.querySelector("[data-agent=codex] input").value+="new";document.querySelector("[data-agent=codex] input").dispatchEvent(new Event("input"))');
+  check('unsaved path hides stale commands',await ev('document.querySelector("[data-agent=codex] .agent-guide").hidden'));
+  await ev('document.querySelector("[data-agent=codex] input").value='+JSON.stringify(selected)+';document.querySelector("[data-agent=codex] input").dispatchEvent(new Event("input"));document.querySelector("#agentTools").open=true;document.querySelector("#agentToolsCheck").click()');
+  await until(()=>ev('document.querySelectorAll(".agent-tool").length===3'));
+  check('tool results separate Git from optional Bash',await ev('document.querySelector("#agentToolsResult").textContent.includes("Optional")'));
+  await ev('document.querySelector("[data-agent=claude] input").value="relative.exe";document.querySelector("[data-agent=claude] .agent-save").click()');
+  await until(()=>ev('document.querySelector("[data-agent=claude] .agent-status").textContent.includes("absolute")'));
+  check('invalid paths show inline error',true);
+  await ev('document.querySelector("#settings").scrollTop=0');
+  await fs.writeFile(path.join(out,'desktop.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await delay(200);
+  check('mobile dialog has no horizontal overflow',await ev('document.querySelector("#settings").scrollWidth<=document.querySelector("#settings").clientWidth+1'));
+  await fs.writeFile(path.join(out,'mobile.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await ev('document.querySelector("#agentTools").scrollIntoView({block:"center"})');
+  await fs.writeFile(path.join(out,'tools-mobile.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  check('Escape closes Settings',await ev('!document.querySelector("#settings").open'));
+  await ev('document.querySelector(".settingsBtn").click()');
+  await until(()=>ev('document.querySelectorAll(".agent-setup-row").length===2'));
+  check('reopening retains the saved path',await ev('document.querySelector("[data-agent=codex] input").value==='+JSON.stringify(selected)));
+  // Review the actual launch command, but never launch an installer or login here.
+  await ev('document.querySelector("[data-agent=codex] .agent-guide").open=true;document.querySelector("[data-agent=codex] [data-action=signin]").click()');
+  await until(()=>ev('!!document.querySelector(".desktop-confirm[open]")'));
+  check('sign-in review shows the saved executable',await ev('document.querySelector(".desktop-confirm pre").textContent.includes('+JSON.stringify(path.join(temp,'selected.mjs'))+')'));
+  await send('Emulation.setDeviceMetricsOverride',{width:1200,height:1000,deviceScaleFactor:1,mobile:false});
+  await fs.writeFile(path.join(out,'signin-review.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  check('mobile setup review fits the viewport',await ev('document.querySelector(".desktop-confirm").scrollWidth<=document.querySelector(".desktop-confirm").clientWidth+1'));
+  await fs.writeFile(path.join(out,'signin-review-mobile.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await ev('document.querySelector(".desktop-confirm button[value=cancel]").click()');
+  check('cancelling review starts no setup jobs',(await(await fetch(backend.url+'/api/agents/actions')).json()).actions.length===0);
+  // Mock only interactive launches; status rechecks still use the real stand-in CLI.
+  await ev(`window.setupFetch=window.fetch.bind(window);window.setupJob=null;window.setupChecks=0;
+    window.fetch=async(input,options)=>{const route=new URL(input,location.origin).pathname;
+      if(route==='/api/agents/action'&&options?.body){const data=JSON.parse(options.body);if(!data.preview){if(data.cancel)window.setupJob.status='cancelled';else window.setupJob={id:'ui-fixture',agent:data.agent,action:data.action,status:'running',code:null};return new Response(JSON.stringify(window.setupJob),{status:200,headers:{'Content-Type':'application/json'}});}}
+      if(route==='/api/agents/actions')return new Response(JSON.stringify({actions:window.setupJob?[window.setupJob]:[]}),{headers:{'Content-Type':'application/json'}});
+      if(route==='/api/agents/check')window.setupChecks++;return window.setupFetch(input,options);};
+    document.querySelector('[data-agent=codex] [data-action=signin]').click();`);
+  await until(()=>ev('!!document.querySelector(".desktop-confirm[open]")'));
+  await ev('document.querySelector(".desktop-confirm button[value=continue]").click()');
+  await until(()=>ev('document.querySelector(".desktop-jobs").textContent.includes("running")'));
+  check('confirmed setup presents cancellation',await ev('document.querySelector(".desktop-jobs button").textContent==="Cancel setup"'));
+  await ev('window.setupJob.status="completed"');
+  await until(()=>ev('window.setupChecks>0&&document.querySelector(".desktop-jobs").textContent.includes("Sign in using")'));
+  check('completed sign-in rechecks the selected program',true);
+  await ev('document.querySelector("[data-agent=codex] .agent-guide").open=true;document.querySelector("[data-agent=codex] [data-action=signin]").click()');
+  await until(()=>ev('!!document.querySelector(".desktop-confirm[open]")'));
+  await ev('document.querySelector(".desktop-confirm button[value=continue]").click()');
+  await until(()=>ev('!!document.querySelector(".desktop-jobs button")'));
+  await ev('document.querySelector(".desktop-jobs button").click()');
+  await until(()=>ev('document.querySelector(".desktop-jobs").textContent.includes("cancelled")'));
+  check('cancel setup updates its status',true);
+  await ev('window.fetch=window.setupFetch');
+  await ev('document.querySelector(".desktop-program").value='+JSON.stringify(process.execPath)+';document.querySelector(".desktop-open").click()');
+  await until(()=>ev('!!document.querySelector(".desktop-confirm[open]")'));
+  check('persistent-app review identifies project and lifetime',await ev('document.querySelector(".desktop-confirm pre").textContent.includes('+JSON.stringify(await fs.realpath(path.join(temp,'project')))+')&&document.querySelector(".desktop-explanation").textContent.includes("remain open")'));
+  await ev('document.querySelector(".desktop-confirm button[value=cancel]").click();document.querySelector("#settings").close()');
+  // Actual composer edits and browser-storage objects are mirrored before a port change.
+  await ev('document.querySelector("#prompt").value="draft across origins";document.querySelector("#prompt").dispatchEvent(new Event("input"));localStorage.setItem("relay.quotes.fixture","quoted");localStorage.setItem("relay.nav","collapsed");localStorage.setItem("relay.studio.lights",JSON.stringify({lounge:false}));localStorage.setItem("relay.removed.fixture","stale");window.relayDraftBackup.flush()');
+  check('draft writes acknowledged',!await ev('window.relayDraftBackup.pending()'));
+  const oldOrigin=backend.url;
+  host.stdin.end('stop\n');await until(()=>host.exitCode!==null);
+  occupant=http.createServer((req,res)=>res.end('not Relay'));await new Promise(r=>occupant.listen(backend.port,'127.0.0.1',r));
+  const second=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',process.execPath,'--app-root',root,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project')]);
+  let secondLog='';second.stdout.on('data',b=>secondLog+=b);second.stderr.on('data',()=>{});
+  const next=await until(()=>{for(const line of secondLog.split('\n')){try{const e=JSON.parse(line);if(e.event==='ready')return e.backend;}catch{}}});
+  await send('Page.navigate',{url:next.url});await until(()=>ev('document.querySelector("#prompt")?.value==="draft across origins"'));
+  check('new origin restores composer draft',next.url!==oldOrigin);
+  check('new origin applies recovered sidebar preference',await ev('document.body.classList.contains("navcollapsed")'));
+  check('new origin restores quotes and room preferences',await ev('localStorage.getItem("relay.quotes.fixture")==="quoted"&&JSON.parse(localStorage.getItem("relay.studio.lights")).lounge===false'));
+  await ev('localStorage.removeItem("relay.removed.fixture");window.relayDraftBackup.flush()');
+  const s=await(await fetch(next.url+'/api/state')).json();
+  const response=await fetch(next.url+'/api/desktop/state',{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Token':s.token},body:JSON.stringify({changes:{'relay.removed.fixture':null}})});assert.equal(response.status,200);
+  await ev(`window.backupFetch=window.fetch.bind(window);window.fetch=(input,options)=>new URL(input,location.origin).pathname==='/api/desktop/state'&&options?.method==='POST'?Promise.resolve(new Response('{}',{status:503})):window.backupFetch(input,options);localStorage.setItem('relay.draft.failure-test','keep until saved');`);
+  await until(()=>ev('document.querySelector("#desktopDraftStatus")?.textContent.includes("backup is waiting")'));
+  await ev('window.relayDesktopClose()');
+  check('failed backup keeps Relay open and explains why',second.exitCode===null&&await ev('document.querySelector("#desktopDraftStatus").textContent.includes("stayed open")'));
+  await ev('window.fetch=window.backupFetch;window.relayDraftBackup.flush()');
+  check('backup recovers after a temporary failure',!await ev('window.relayDraftBackup.pending()'));
+  // Exercise the same flush/ack path used by Tauri's close button without a native window.
+  if(await ev('!!document.querySelector("#teamSetup[open]")'))await ev('document.querySelector("#teamSetup").close()');
+  await ev('document.querySelector("#prompt").value="last keystroke before close";document.querySelector("#prompt").dispatchEvent(new Event("input"));window.relayDesktopClose()');
+  await until(()=>second.exitCode!==null);
+  check('close waits for the final draft write',Object.values(JSON.parse(await fs.readFile(path.join(temp,'data','desktop-ui-state.json'),'utf8'))).some(v=>typeof v==='string'&&v.includes('last keystroke before close')));
+  await new Promise(r=>occupant.close(r));occupant=null;
+  const third=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',process.execPath,'--app-root',root,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project'),'--port',String(backend.port)]);
+  let thirdLog='';third.stdout.on('data',b=>thirdLog+=b);third.stderr.on('data',()=>{});await until(()=>thirdLog.includes('"event":"ready"'));
+  await send('Page.navigate',{url:oldOrigin});await until(()=>ev('document.querySelector("#prompt")?.value==="last keystroke before close"'));
+  check('returning to the old origin does not resurrect deleted state',await ev('localStorage.getItem("relay.removed.fixture")===null'));
+  check('no page errors',errors.length===0);
+  await fs.writeFile(path.join(out,'results.json'),JSON.stringify({results,errors},null,2));
+}finally{
+  ws?.close();
+  if(occupant)await new Promise(r=>occupant.close(r));
+  for(const child of children.reverse()){
+    if(child.exitCode!==null)continue;
+    const done=new Promise(r=>child.once('exit',r));child.kill();await done;
+  }
+  await fs.rm(temp,{recursive:true,force:true,maxRetries:15,retryDelay:150});
+}

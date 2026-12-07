@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#151419"><title>Relay Studio</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head>
+<body>
+<script src="/navpref.js"></script>
+<aside class="sidebar" id="sidebar">
+  <div class="brand"><img src="/icon.svg" alt=""><span>Relay<span class="brandlight"> Studio</span></span><button id="navToggle" class="iconbtn navtoggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse navigation" title="Collapse navigation"><i data-icon="navcollapse"></i></button></div>
+  <label class="projectbox"><span class="eyebrow">Project</span><span class="pickerwrap"><i data-icon="folder"></i><select id="projectPicker" aria-label="Project" disabled><option>Projects</option></select></span></label>
+  <button id="new" class="button newbtn" title="New session" aria-label="New session"><i data-icon="plus"></i><span>New session</span></button>
+  <button id="continueClaude" class="button continueclaude" type="button" title="Continue a Claude session" aria-label="Continue a Claude session"><i data-icon="terminal"></i><span>Continue a Claude session…</span></button>
+  <nav aria-label="Workspace navigation">
+    <button data-page="studio" class="nav active" title="Workspace" aria-label="Workspace"><i data-icon="studio"></i><span>Workspace</span></button>
+    <button data-page="sessions" class="nav" title="All sessions" aria-label="All sessions"><i data-icon="sessions"></i><span>All sessions</span></button>
+    <button data-page="search" class="nav" title="Search all conversations (Ctrl+K)" aria-label="Search"><i data-icon="search"></i><span>Search</span></button>
+    <button data-page="analytics" class="nav" title="Usage &amp; costs" aria-label="Usage &amp; costs"><i data-icon="chart"></i><span>Usage &amp; costs</span></button>
+    <button id="roadmapNav" type="button" class="nav" title="Roadmap: what is built and what is next" aria-label="Roadmap"><i data-icon="map"></i><span>Roadmap</span></button>
+  </nav>
+  <div class="recentbox"><div class="eyebrow">Recent sessions</div><div id="recent"></div></div>
+  <div class="sidefoot"><button class="nav settingsBtn" title="Settings" aria-label="Settings"><i data-icon="settings"></i><span>Settings</span></button><div class="local"><b class="signal"></b> Local instance</div></div>
+</aside>
+<main>
+  <header class="topbar">
+    <div class="crumb"><span id="crumbProject">Relay</span><em>/</em><strong id="crumb">Workspace</strong></div>
+    <div class="topactions">
+      <button type="button" id="teamSetupOpen" class="button" aria-haspopup="dialog" aria-controls="teamSetup" disabled>Team setup</button>
+      <button id="usageChip" class="chip" data-page="analytics" title="Open usage &amp; costs"><i data-icon="chart"></i><span id="today">—</span><span class="chipdim">today</span></button>
+      <div class="menuwrap" id="exportWrap" hidden><button type="button" id="exportBtn" class="iconbtn" title="Export this conversation" aria-label="Export this conversation" aria-haspopup="menu" aria-expanded="false" aria-controls="exportMenu"><i data-icon="download"></i></button>
+        <div id="exportMenu" class="menu" role="menu" hidden><button type="button" role="menuitem" data-export="md">Markdown (.md)</button><button type="button" role="menuitem" data-export="zip">Markdown with attachments (.zip)</button><button type="button" role="menuitem" data-export="pdf">PDF (opens the print dialog)</button></div></div>
+      <div class="menuwrap" id="viewWrap"><button type="button" id="viewBtn" class="iconbtn labelled" title="Conversation layout and density" aria-haspopup="menu" aria-expanded="false" aria-controls="viewMenu"><i data-icon="columns"></i><span>View</span></button>
+        <div id="viewMenu" class="menu viewmenu" role="menu" aria-label="Conversation view" hidden><div class="menuhead" role="presentation">Layout</div><button type="button" role="menuitemradio" aria-checked="true" data-view="auto">Automatic <small>side by side on wide screens</small></button><button type="button" role="menuitemradio" aria-checked="false" data-view="timeline">One timeline</button><button type="button" role="menuitemradio" aria-checked="false" data-view="split">Side by side <small>one column per agent</small></button><button type="button" role="menuitemradio" aria-checked="false" data-view="bubbles">Chat bubbles <small>Codex left · Claude right · you in the middle</small></button><p id="viewNote" class="menunote" hidden>This window is too narrow for two columns, so one timeline is shown.</p><div class="menuhead" role="presentation">Density</div><button type="button" role="menuitemradio" aria-checked="true" data-density="comfortable">Comfortable</button><button type="button" role="menuitemradio" aria-checked="false" data-density="compact">Compact</button></div></div>
+      <button type="button" id="sideChatsOpen" class="button">Side chats</button>
+      <div id="online" class="online"><b class="signal"></b>Connecting</div>
+      <button id="panelToggle" class="iconbtn" title="Deliverables and decisions" aria-label="Toggle deliverables and decisions panel" aria-controls="side" aria-expanded="true"><i data-icon="panels"></i></button>
+    </div>
+  </header>
+  <div id="alert" hidden role="alert"></div>
+  <div id="toast" class="toast" hidden role="status"></div>
+  <div id="updatebar" class="updatebar" hidden role="status"><span id="updateText">Relay was updated. Restart to load the changes.</span><button type="button" id="restartBtn" class="button primary">Restart Relay</button><button type="button" id="holdBtn" class="button" hidden>Pause new starts</button><button type="button" id="updateLater" class="linkbtn">Later</button></div>
+  <div id="newsbar" class="newsbar" hidden role="status"><div id="newsText"></div><button type="button" id="newsClose" class="linkbtn">Got it</button></div>
+
+  <section id="studio" class="workspace">
+    <div class="center">
+      <div class="stage" id="stage">
+        <div class="studio-toolbar"><div class="studio-rooms" role="group" aria-label="Studio rooms"><button type="button" data-room="all" aria-pressed="false" hidden>All rooms</button><button type="button" data-room="workshop" aria-pressed="true">Workshop</button><button type="button" data-room="lounge" aria-pressed="false" hidden>Lounge</button><button type="button" data-room="rest" aria-pressed="false">Rest room <span id="sleepCount"></span></button><button type="button" data-room="gallery" aria-pressed="false" hidden>Art room</button><button type="button" data-room="library" aria-pressed="false" hidden>Library</button></div><button type="button" id="studioFocus" class="iconbtn" aria-pressed="false">Studio focus</button></div>
+        <div class="sceneFrame" id="sceneFrame"><div id="scene" class="scene" aria-label="Animated pixel art studio: connected lounge, workshop and rest room, showing what each agent is doing">
+          <div class="livebadge"><b class="signal"></b> LIVE VIEW</div><button class="expand" id="expand" title="Full screen studio" aria-label="Full screen studio"><i data-icon="expand"></i></button>
+          <canvas id="room" width="1080" height="360" aria-hidden="true"></canvas>
+          <div class="actor" data-agent="codex"><button type="button" class="tag" title="Open Codex’s activity">Codex</button><canvas></canvas></div>
+          <div class="actor" data-agent="claude"><button type="button" class="tag" title="Open Claude Code’s activity">Claude Code</button><canvas></canvas></div>
+        </div></div>
+        <div id="studioResize" class="studio-resize" role="separator" aria-label="Studio height; use arrow keys to resize" aria-orientation="horizontal" aria-valuemin="160" aria-valuemax="600" aria-valuenow="320" tabindex="0"></div>
+        <div class="teamstrip"><div class="roster" id="roster"></div><button id="studioToggle" class="iconbtn studiotoggle" aria-pressed="false" title="Show the studio"><i data-icon="studio"></i><span>Studio</span></button></div>
+      </div>
+
+      <div id="archivedSession" class="archived-session" hidden><span>This session is archived. Sending a message restores it.</span><button id="restoreSession" type="button" class="button">Restore</button></div>
+      <div id="taskcard" class="taskcard taskbar" hidden></div>
+
+      <div class="feedwrap">
+        <div id="feed" class="feed" tabindex="-1">
+          <div id="welcome" class="welcome" hidden>
+            <h1>What should the team work on?</h1>
+            <p>Tell Codex and Claude what you want. They plan when needed, build in your project, and check each other’s work. Send a message at any time to steer them.</p>
+            <div class="starters" id="starters"></div>
+          </div>
+          <section id="permissionRequests" aria-label="Agent permissions" hidden></section>
+          <div id="messages">
+            <div id="timeline" aria-live="polite" aria-relevant="additions"></div>
+            <div id="agentColumns" hidden></div>
+          </div>
+        </div>
+        <button id="jump" class="jump" hidden><span>Jump to latest</span> ↑</button>
+        <div id="selectionTools" class="selectiontools" hidden><button type="button" id="selectionQuote" class="selectionbtn">Quote</button><button type="button" id="selectionSideChat" class="selectionbtn">Ask in side chat</button><button type="button" id="selectionDecision" class="selectionbtn">Save as decision</button></div>
+      </div>
+
+      <form id="composer" class="composer">
+        <section id="waiting" hidden><h3>Queued <span id="waitingCount"></span></h3><ol id="waitingList"></ol></section>
+        <p id="sidenote" class="sidenote" hidden aria-live="polite"></p>
+        <div class="composerbox">
+          <div id="promptsMenu" class="promptsmenu" hidden role="dialog" aria-label="Saved prompts"></div>
+          <div id="quoteList" class="quotelist" hidden aria-label="Quoted passages"></div><div id="attachList" class="attachlist" hidden aria-label="Attached files"></div>
+          <label class="sr" for="prompt">Task message</label>
+          <textarea id="prompt" maxlength="24000" rows="1" placeholder="Describe what you want done…" title="Start with @codex or @claude to send just this message to one agent."></textarea>
+          <div class="controls">
+            <button type="button" id="composerMore" class="composermore" aria-expanded="false" aria-controls="composer" title="Show attachments, saved prompts, workflow and permissions"><span id="composerMoreLabel">Work together · Full access</span><span class="caret" aria-hidden="true">▾</span></button>
+            <button type="button" id="attach" class="iconbtn attachbtn copt" title="Attach files. You can also paste a screenshot or drop files here." aria-label="Attach files"><i data-icon="clip"></i></button>
+            <input type="file" id="attachInput" multiple hidden>
+            <button type="button" id="promptsBtn" class="iconbtn attachbtn copt" title="Saved prompts" aria-label="Saved prompts" aria-haspopup="dialog" aria-expanded="false" aria-controls="promptsMenu"><i data-icon="bookmark"></i></button>
+            <label class="selectlabel copt"><span class="sr">Workflow</span><select id="mode" aria-label="Workflow">
+              <optgroup label="Ask one agent"><option value="codex">Ask Codex</option><option value="claude">Ask Claude Code</option></optgroup>
+              <optgroup label="Together"><option value="collaborate">Work together</option><option value="explore">Explore options</option></optgroup>
+              <optgroup label="Older workflows"><option value="team">Autonomous team (legacy)</option><option value="pair">Build together (legacy)</option><option value="design">Design &amp; build</option><option value="discuss">Discuss &amp; build</option><option value="review">Implement &amp; review</option><option value="relay">Codex → Claude Code</option></optgroup>
+            </select></label>
+            <label class="selectlabel copt"><span class="sr">Permissions</span><select id="access" aria-label="Agent permissions"><option value="full">Full access</option><option value="project">Project edits</option><option value="read">Read only</option></select></label>
+            <span class="kbd copt" aria-hidden="true">Ctrl ↵</span>
+            <label id="directionToggle" class="dirtoggle" hidden title="Start a separate task instead of adding to the current work"><input type="checkbox" id="newTask"><span>Separate task</span></label>
+            <button type="button" id="stop" class="button danger" hidden>Stop</button>
+            <span class="askgroup" hidden><button class="button asknow" type="submit" data-ask="codex">Ask Codex now</button><button class="button asknow" type="submit" data-ask="claude">Ask Claude now</button></span>
+            <button class="send" id="send"><i data-icon="play"></i><span id="sendLabel">Run</span></button>
+          </div>
+        </div>
+        <details class="workflow-details"><summary>Workflow details <span id="workflowNotice"></span></summary><div id="plan" class="plan" aria-live="polite"></div><p id="accesshint" class="hint" hidden></p></details>
+      </form>
+    </div>
+
+    <div id="sheet" class="sheet" hidden role="dialog" aria-labelledby="sheetTitle">
+      <div class="sheethead"><strong id="sheetTitle">Task details</strong><button type="button" id="sheetClose" class="iconbtn" aria-label="Close">✕</button></div>
+      <div class="sheetbody" id="sheetBody">
+        <div id="taskdetails" class="taskcard taskdetails"></div>
+        <div id="questioncard" class="taskcard questioncard" data-tone="asking" hidden aria-live="polite"></div>
+      </div>
+    </div>
+
+    <aside id="side" class="side" aria-label="Deliverables and decisions">
+      <div class="tabs" role="tablist"><button role="tab" class="tab active" data-tab="deliverables" aria-selected="true">Deliverables</button><button role="tab" class="tab" data-tab="gallery" aria-selected="false">Gallery</button><button role="tab" class="tab" data-tab="decisions" aria-selected="false">Notebook <span id="decisionCount" class="count"></span></button><button role="tab" class="tab" data-tab="roadmap" aria-selected="false">Roadmap</button><button id="sideClose" class="iconbtn sideclose" aria-label="Close panel">✕</button></div>
+      <div id="deliverables" class="tabpanel" role="tabpanel"></div>
+      <div id="gallery" class="tabpanel" role="tabpanel" hidden>
+        <div class="gallerybar"><span class="muted small" id="galleryHint">Images, documents and other outputs from this session’s tasks.</span><button type="button" class="button" id="galleryCompare" hidden>Compare</button></div>
+        <div id="galleryReview"></div><div id="galleryBody"></div>
+      </div>
+      <div id="roadmap" class="tabpanel" role="tabpanel" hidden>
+        <div class="gallerybar"><span class="muted small" id="roadmapMeta" role="status">Loading the roadmap…</span><button type="button" class="button" id="roadmapReload">Reload</button></div>
+        <div id="roadmapBody" class="md roadmapbody"></div>
+      </div>
+      <div id="decisions" class="tabpanel" role="tabpanel" hidden>
+        <details class="workspace-section"><summary>Connections & pinned references</summary><div id="workspaceTools"></div></details>
+        <details class="profile" id="profileBox"><summary><h3>Project profile</h3><span id="profileSummary" class="muted small"></span></summary>
+          <p class="muted small">A short description of the game, sent to every agent ahead of your notes. <button type="button" class="linkbtn" id="profileDetect" title="Read the project's .uproject, project.godot or Unity settings">Fill from project</button></p>
+          <div class="profilegrid">
+            <label>Engine<input id="pf-engine" maxlength="120" placeholder="e.g. Unreal Engine 5.8"></label>
+            <label>Project file<input id="pf-projectFile" maxlength="300" placeholder="e.g. game/MyGame/MyGame.uproject"></label>
+            <label>Setup<input id="pf-setup" maxlength="300" placeholder="e.g. Mostly Blueprint, a few C++ files"></label>
+            <label>Platforms<input id="pf-platforms" maxlength="200" placeholder="e.g. Windows, Steam Deck"></label>
+            <label>Look and perspective<input id="pf-look" maxlength="300" placeholder="e.g. HD-2D: pixel-art sprites in 3D scenes"></label>
+            <label>In-game pixel scale<input id="pf-pixelScale" type="number" min="0.1" max="64" step="0.1" placeholder="e.g. 4" title="How many screen pixels wide one sprite pixel is in game. Used by Game size in the image viewer."></label>
+            <label class="wide">Key plugins<textarea id="pf-plugins" maxlength="600" rows="2" placeholder="e.g. Paper2D, PaperZD"></textarea></label>
+            <label class="wide">Working rules<textarea id="pf-rules" maxlength="1500" rows="3" placeholder="e.g. Concepts first, implementation only when I ask. Keep approved art unchanged. Don't start play-in-editor."></textarea></label>
+          </div>
+          <div class="notesbar"><span id="profileSaved" class="muted small" role="status"></span><button type="button" class="button" id="profileSave">Save profile</button></div>
+          <div class="restorebox"><label for="restoreSetting"><b>Restore points</b></label>
+            <select id="restoreSetting"><option value="auto">Automatic</option><option value="on">Always on</option><option value="off">Off</option></select>
+            <small id="restoreStatus" class="muted"></small></div>
+        </details>
+        <section class="notes"><h3>Project notes</h3>
+          <p class="muted small">Goals, rules, reference files and open questions for this project. Sent to every agent; your latest message still takes priority.</p>
+          <label class="sr" for="notesText">Project notes</label><textarea id="notesText" maxlength="4000" rows="5" placeholder="e.g. Keep the pixel-art style. Tests wait until I approve visuals. Reference: public/studio.png"></textarea>
+          <div class="notesbar"><small id="notesCount" class="muted"></small><span id="notesSaved" class="muted small" role="status"></span><button type="button" class="button" id="notesSave">Save notes</button></div>
+          <details id="notebookPreview"><summary>What agents receive</summary><pre id="notebookText" class="notebooktext">Loading…</pre></details>
+        </section>
+        <h3 class="noteshead">Decisions</h3>
+        <p class="muted small">Accepted decisions are sent to every agent in this project. Proposals wait for you.</p>
+        <form id="decisionForm" class="decisionform"><label class="sr" for="decisionText">New decision</label><input id="decisionText" maxlength="400" placeholder="e.g. Keep the pixel-art style" autocomplete="off"><button class="button">Add</button></form>
+        <ul id="decisionList" class="decisionlist"></ul>
+      </div>
+    </aside>
+  </section>
+
+  <section id="sessions" class="page" hidden><div class="pagehead"><div><h1>All sessions</h1><p>Pick up a conversation or clear one out.</p></div><div class="session-filters" role="group" aria-label="Session list"><button id="showRecentSessions" type="button" class="button" aria-pressed="true">Recent</button><button id="showArchivedSessions" type="button" class="button" aria-pressed="false">Archived</button></div></div><div class="panel listpanel"><p id="sessionListError" class="err" role="alert" hidden></p><div id="history"></div></div></section>
+  <section id="search" class="page" hidden><div class="pagehead"><div><h1>Search</h1><p>Every conversation in every project.</p></div></div>
+    <div class="panel listpanel"><label class="sr" for="searchInput">Search conversations</label><input id="searchInput" class="searchbox" type="search" maxlength="200" placeholder="Search messages and session titles…" autocomplete="off"><div id="searchResults" class="searchresults"></div></div></section>
+  <section id="analytics" class="page" hidden><div class="pagehead"><div><h1>Usage &amp; costs</h1><p>Token usage and cost for the selected project.</p></div><div class="range"><span>Reporting period</span><select id="days" aria-label="Reporting period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select></div></div><div id="insights"></div></section>
+</main>
+<div id="sessionActions" class="menu session-actions" role="menu" aria-label="Session actions" hidden><button type="button" role="menuitem" data-session-action="archive">Archive</button><button type="button" role="menuitem" data-session-action="delete" class="session-delete">Delete…</button></div>
+<dialog id="sessionConfirm" class="session-confirm" aria-labelledby="sessionConfirmTitle" aria-describedby="sessionConfirmText">
+  <form id="sessionConfirmForm">
+    <h2 id="sessionConfirmTitle">Delete session?</h2><p id="sessionConfirmName" class="session-confirm-name"></p><p id="sessionConfirmText"></p>
+    <p id="sessionConfirmError" class="err" role="alert" hidden></p>
+    <div class="session-confirm-buttons"><button id="sessionConfirmCancel" type="button" class="button" autofocus>Cancel</button><button id="sessionConfirmSubmit" type="submit" class="button danger">Delete session</button></div>
+  </form>
+</dialog>
+<dialog id="teamSetup" class="teamsetup" aria-labelledby="teamSetupTitle" aria-describedby="teamSetupIntro">
+  <form id="teamSetupForm">
+    <div class="sectionhead"><div><div class="eyebrow" id="teamSetupScope">This session</div><h2 id="teamSetupTitle">Team setup</h2></div><button id="teamSetupClose" class="iconbtn" type="button" aria-label="Close team setup">✕</button></div>
+    <p id="teamSetupIntro" class="muted">Choose each agent’s model and responsibilities. Both agents see the full team setup. You can change it anytime.</p>
+    <div class="teamsetup-agents">
+      <fieldset><legend><i class="dot" style="--agent:#9dc7ff"></i> Codex</legend>
+        <label class="field" for="teamCodexModel">Model<input id="teamCodexModel" name="codexModel" list="codexChoices" maxlength="180" autocomplete="off" aria-describedby="teamModelHint" placeholder="Use Settings default"></label>
+        <label class="field" for="teamCodexRoles">Responsibilities<textarea id="teamCodexRoles" name="codexRoles" rows="5" maxlength="3000" placeholder="For example: create materials and effects, generate textures, review the visuals and polish."></textarea></label>
+      </fieldset>
+      <fieldset><legend><i class="dot" style="--agent:#e8b58b"></i> Claude Code</legend>
+        <label class="field" for="teamClaudeModel">Model<input id="teamClaudeModel" name="claudeModel" list="claudeChoices" maxlength="180" autocomplete="off" aria-describedby="teamModelHint" placeholder="Use Settings default"></label>
+        <label class="field" for="teamClaudeRoles">Responsibilities<textarea id="teamClaudeRoles" name="claudeRoles" rows="5" maxlength="3000" placeholder="For example: program the game, request art from Codex, place assets and give feedback."></textarea></label>
+      </fieldset>
+    </div>
+    <p id="teamModelHint" class="muted small">Choose a suggestion or enter a model ID available to your account. Leave blank to use the model in Settings.</p>
+    <label class="field teamsetup-both" for="teamBothRoles">Both agents<textarea id="teamBothRoles" name="bothRoles" rows="3" maxlength="3000" placeholder="For example: make sure the game looks polished, pay attention to detail and review each other’s work."></textarea></label>
+    <p id="teamSetupTiming" class="muted small"></p>
+    <p id="teamSetupError" class="err" role="alert"></p>
+    <div class="teamsetup-actions"><button id="teamSetupSkip" type="button" class="button">Skip</button><button id="teamSetupSave" type="submit" class="send">Save team</button></div>
+  </form>
+</dialog>
+<dialog id="newProject"><form id="projectForm"><div class="sectionhead"><h2>Add project</h2><button id="closeProject" class="iconbtn" type="button" aria-label="Close project setup">✕</button></div>
+<label class="field">Project name<input id="projectName" required maxlength="80" placeholder="e.g. Game prototype"></label>
+<label class="field">Project folder<input id="projectFolder" required placeholder="D:\Projects\GamePrototype"><small>Agents start in this folder. Use a separate folder for each project.</small></label>
+<label class="check createFolder"><input type="checkbox" id="createFolder">Create this folder if it doesn’t exist</label>
+<p id="projectError" class="err" role="alert"></p><button class="send">Add project</button></form></dialog>
+<dialog id="claudePicker" class="claudepicker" aria-labelledby="claudePickerTitle">
+  <div class="sectionhead"><h2 id="claudePickerTitle">Continue a Claude session</h2><button id="closeClaudePicker" type="button" class="iconbtn" aria-label="Close session picker">✕</button></div>
+  <p>Destination: <strong id="claudeDestination"></strong><br><code id="claudeDestinationFolder"></code></p>
+  <p class="quiet">Choose a stopped session from any project folder. Relay keeps a copy and forks it on your first message. Claude resumes its saved summary and recent context; the original stays untouched.</p>
+  <form id="claudeSearch"><label for="claudeQuery">Find by session ID or source folder</label><div class="claudesearch"><input id="claudeQuery" placeholder="Session ID or folder name"><button class="button" type="submit">Find</button></div></form>
+  <p id="claudePickerStatus" role="status"></p><div id="claudeSessionList" class="claudesessionlist"></div>
+  <p class="quiet">This creates a new conversation in the destination project. Earlier history stays in Claude’s saved context; Relay’s chat starts with your next message. Tools and memory use the destination folder. Access is chosen in the composer. This release supports Ask Claude.</p>
+  <p id="claudePickerError" class="err" role="alert"></p>
+</dialog>
+<dialog id="dotsPreview" class="dotspreview" aria-labelledby="dotsTitle" aria-describedby="dotsScope" data-browser-only>
+  <div class="sectionhead"><h2 id="dotsTitle">Preview for Dots</h2><button type="button" id="dotsClose" class="iconbtn" aria-label="Close Dots preview">✕</button></div>
+  <p id="dotsScope"><b>Not connected.</b> A frozen status sample for <strong id="dotsProject"></strong>. Up to 20 newest tasks, with each agent’s latest recorded turn. Task aliases apply only to this sample.</p>
+  <p class="muted small">Includes anonymous task aliases, agent names, states, workflow phases, one snapshot timestamp and reported running helper counts. Excludes project names, paths, prompts, answers, code, attachments, commands and credentials.</p>
+  <label for="dotsText">Exact text to copy</label>
+  <textarea id="dotsText" readonly spellcheck="false" wrap="soft" aria-describedby="dotsStatus"></textarea>
+  <p class="muted small">Copy writes only to your clipboard, which may sync across your devices. To share, paste and send it to your chosen Dot in ChatGPT (OpenAI). This is one manual sample, with no automatic refresh or ongoing access. Sharing is optional.</p>
+  <details><summary>Retention and stopping</summary><p class="muted small">After you send a sample, the recipient may retain it under your account’s data settings. Relay cannot retract it. Stop by sending no more samples; clear your clipboard and use ChatGPT’s data controls for anything already sent. No connector or computer access is enabled here.</p></details>
+  <label class="check"><input type="checkbox" id="dotsReviewed" disabled>I reviewed this exact sample and want to copy it.</label>
+  <p id="dotsStatus" class="muted small" role="status" aria-live="polite"></p>
+  <div class="dotsactions"><button type="button" id="dotsRefresh" class="button">Refresh sample</button><button type="button" id="dotsCopy" class="button primary" disabled>Copy reviewed sample</button></div>
+</dialog>
+<dialog id="settings"><form id="prefs"><div class="sectionhead"><h2>Relay settings</h2><button id="close" type="button" class="iconbtn" aria-label="Close settings">✕</button></div>
+<section id="agentSetup" aria-labelledby="agentSetupTitle"><h3 id="agentSetupTitle">Agent setup</h3>
+<p class="muted small">Use your own Codex and Claude Code installations. Leave the path blank for automatic discovery. Saving a path affects future turns; it does not restart work. Sign-in checks run on request and after completing a sign-in launched by Relay.</p>
+<div id="agentSetupRows"></div><p id="agentSetupError" role="alert"></p>
+<details id="agentTools"><summary>Windows tools</summary><p class="muted small">Check local PowerShell, Git and Git Bash versions. No agent or installer is started.</p><button type="button" id="agentToolsCheck" class="button">Check tools</button><div id="agentToolsResult" class="small" role="status"></div><a href="https://git-scm.com/downloads/win" target="_blank" rel="noopener noreferrer">Get Git for Windows</a></details>
+<p class="muted small">Install or sign in using the provider’s own tools: <a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noopener noreferrer">Codex setup</a> · <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noopener noreferrer">Claude Code setup</a>. Relay stores program paths, never your credentials. Read-only modes may restrict tools even after sign-in.</p></section>
+<section class="dotspilot" data-browser-only><h3>Dots status pilot <span class="pill">Not connected</span></h3>
+<p class="muted small">Preview an anonymous status sample for the selected project. Nothing is sent to Dots. Review the exact text before deciding whether to share it.</p>
+<button type="button" id="dotsOpen" class="button">Preview for Dots</button></section>
+<details id="dotsLiveScope" data-browser-only><summary>Proposed live Dots scope · disabled</summary><div id="dotsLiveScopeBody"><p class="muted small">Open to inspect the proposed data, recipient, transport and revocation scope. Opening sends nothing to Dots.</p></div></details>
+<label class="field">Codex model<input id="codexModel" list="codexChoices" maxlength="180" autocomplete="off"><small>Choose a suggestion or enter a model available to your Codex login. In the desktop app, blank uses the CLI default.</small></label>
+<datalist id="codexChoices"><option value="gpt-6-astra"></option><option value="gpt-5.6-sol"></option><option value="gpt-5.6-terra"></option><option value="gpt-5.6-luna"></option><option value="gpt-5.5"></option></datalist>
+<label class="field">Claude Code model<input id="claudeModel" list="claudeChoices" maxlength="180" autocomplete="off" placeholder="Claude Code default"><small>Choose an alias, enter a full model ID, or leave blank for the CLI default.</small></label>
+<datalist id="claudeChoices"><option value="sonnet"></option><option value="opus"></option><option value="fable"></option><option value="haiku"></option></datalist>
+<label class="check"><input type="checkbox" id="askQuestions">Agents may ask me questions: an agent that needs a decision only you can make pauses its stage and shows a short question form. Applies from the next agent turn.</label>
+<label class="field">Legacy discussion depth<select id="discussionRounds"><option value="2">Thorough: up to 2 revision rounds</option><option value="1">Quick: 1 revision round</option><option value="0">Direct: decide after the first challenge</option></select><small>Only used by the older Autonomous team workflow. Work together uses a short plan without debate rounds.</small></label>
+<label class="check"><input type="checkbox" id="autoResume">Restart held tasks when a usage limit resets. Off: Relay shows Resume on the task and starts nothing. On: Relay starts the task again by itself once the reset time passes, which can spend money while you’re away. A task is only held if its stage hadn’t started; one that hit the limit partway still needs Retry. Without a reported reset time, a task always waits for you.</label>
+<label class="field">Tasks at the same time<select id="concurrency"><option value="1">1: one task at a time</option><option value="2">2 (default)</option><option value="3">3</option><option value="4">4</option></select><small>Tasks in different projects can run side by side. A project never runs two tasks at once, and projects that share a folder take turns. Tasks running together share your Claude and Codex usage limits. While a daily spending limit is set, Relay runs one task at a time.</small></label>
+<label class="check"><input type="checkbox" id="notify">Notify me when a task finishes or needs attention while Relay is in the background</label>
+<label class="check"><input type="checkbox" id="chime">Play a sound when a task finishes or needs attention <span data-browser-only>(also works on the phone page while it’s open)</span></label>
+<details><summary>Phone alerts</summary><p class="muted">Get a push alert on your phone when a task finishes, fails or needs you, even when Relay isn’t open there. Install the free <b>ntfy</b> app on your phone, subscribe to the topic below, and Relay sends alerts through that ntfy server. Anyone who knows the topic can read its alerts, so keep it random.</p>
+<label class="field">Topic<span class="inlinefield"><input id="alertTopic" maxlength="64" placeholder="Off" autocomplete="off" spellcheck="false"><button type="button" id="alertGenerate" class="button">Generate</button></span><small>Leave empty to turn phone alerts off.</small></label>
+<label class="field">Server<input id="alertServer" maxlength="200" placeholder="https://ntfy.sh" spellcheck="false"><small>Use your own ntfy server here if you run one.</small></label>
+<fieldset class="checkrow"><legend>Alert me when a task</legend><label class="check"><input type="checkbox" id="alertDone">finishes</label><label class="check"><input type="checkbox" id="alertError">fails</label><label class="check"><input type="checkbox" id="alertBlocked">needs my decision</label><label class="check"><input type="checkbox" id="alertLimit">reaches a spending limit</label></fieldset>
+<label class="check"><input type="checkbox" id="alertDetails">Include project and task titles (otherwise alerts only say what happened)</label>
+<p class="inlinefield"><button type="button" id="alertTest" class="button">Send a test alert</button><span id="alertResult" class="muted small" role="status"></span></p></details>
+<details><summary>Spending limits</summary><p class="muted">Relay checks these between stages. Cost is what the provider reports, or an estimate from your token pricing. Codex with a ChatGPT login reports no cost, so use token limits for it. Tokens are counted as on the usage page.</p>
+<div class="rategrid"><label>Per task (USD)<input type="number" id="limTaskCost" min="0" step="any" placeholder="No limit"></label><label>Per day (USD)<input type="number" id="limDayCost" min="0" step="any" placeholder="No limit"></label><label>Per task (tokens)<input type="number" id="limTaskTokens" min="0" step="1" placeholder="No limit"></label><label>Per day (tokens)<input type="number" id="limDayTokens" min="0" step="1" placeholder="No limit"></label></div>
+<label class="field">When a limit is reached<select id="limAction"><option value="warn">Warn me and keep going</option><option value="pause">Pause the task until I resume it</option></select></label></details>
+<details><summary>Long-running tasks</summary><p class="muted">Relay stops an agent run only when it has reported nothing for this long. Builds and tests can run silently, so a command that is still open gets the longer limit.</p>
+<div class="rategrid"><label>Quiet agent (minutes)<input type="number" id="idleMinutes" min="1" max="1440" step="1" placeholder="20"></label><label>Silent command (minutes)<input type="number" id="commandMinutes" min="1" max="1440" step="1" placeholder="60"></label></div></details>
+<details><summary>Token pricing</summary><p class="muted">Optional USD per million tokens. Rates apply to future runs. Provider-reported cost takes precedence.</p><div id="rates"></div></details>
+<p id="preferror" role="alert"></p><button class="send">Save settings</button></form></dialog>
+<dialog id="viewer" class="viewer" aria-labelledby="viewName"><div class="viewhead"><div class="viewtitle"><strong id="viewName"></strong><small id="viewMeta"></small></div>
+<button id="viewAnnotate" type="button" class="button" hidden title="Draw boxes, arrows and numbered notes, then attach the marked-up copy to your message">Annotate</button><a id="viewOpen" class="button" target="_blank" rel="noopener noreferrer">Open in new tab</a><a id="viewDownload" class="button" download>Download</a><button id="viewClose" type="button" class="iconbtn" aria-label="Close viewer">✕</button></div>
+<div id="viewBody" class="viewbody"></div></dialog>
+<script type="module" src="/app.js"></script>
+</body></html>

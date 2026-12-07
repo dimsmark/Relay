@@ -1,0 +1,30 @@
+.widget{display:flex;flex-direction:column;padding:0;gap:0;height:100vh;height:100dvh;overflow:hidden}
+.widget .studio-toolbar{height:auto;min-height:38px;flex:none;margin:0;padding:4px 8px}
+.widget .scene{flex:1;width:100%;height:auto;min-height:0;max-height:none;aspect-ratio:auto}
+.widget .studio-rooms button{min-height:32px}
+#restartViewer{flex:none;min-height:32px;white-space:nowrap}
+.widget #connection{margin-left:auto;overflow:hidden;text-overflow:ellipsis}
+#connection{font:11px var(--mono);padding:0 6px;white-space:nowrap;color:var(--mint)}
+#notice{position:fixed;bottom:45px;left:50%;transform:translateX(-50%);z-index:500;padding:8px 12px;border:1px solid var(--edge2);border-radius:6px;background:var(--panel);font-size:12px;max-width:90%;text-align:center}
+.widget.disconnected .livebadge{visibility:hidden}
+.widget.disconnected #connection{color:var(--apricot)}
+.widget .studio-offline button:not(:last-child){display:none}
+@media(max-width:480px){#connection{font-size:9px}.widget .studio-toolbar{padding:2px 4px;gap:2px}.widget .studio-rooms button{padding:4px 6px}}
+.widget-status{flex:none;padding:3px 8px;font:11px var(--mono);color:var(--muted,#b9b3c9);border-top:1px solid var(--edge2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Disconnected: keep the last room, dimmed, instead of putting everyone to bed. */
+.widget.disconnected .scene{filter:saturate(.35) brightness(.7);transition:filter .4s}
+.widget.disconnected .widget-status{color:var(--apricot)}
+
+.studio-project{display:flex;align-items:center;gap:8px;padding:4px 8px;flex:none;border-bottom:1px solid var(--edge2);font:11px var(--mono)}
+.studio-project select{flex:1;min-width:0;max-width:420px;height:30px;background:var(--panel);color:var(--text);border:1px solid var(--edge2);border-radius:4px}
+
+/* Embedded viewers keep their project from the URL. Reserve the short viewport
+   for the room; the stage and running controls already summarize its activity. */
+@media(max-height:280px){.studio-project,.widget-status{display:none}.widget .studio-toolbar{min-height:30px}.widget .studio-rooms button,#restartViewer{min-height:26px}}
+
+/* Relay's team strip under the room (read-only here: the cards don't open the composer). */
+.widget .teamstrip{flex:none;width:100%;max-width:none;margin:0;border-radius:0;border-left:0;border-right:0}
+.widget .roster{grid-template-columns:repeat(2,minmax(0,1fr))}
+.widget .party{cursor:default}.widget .party:hover{background:none}
+.widget .party.on:hover{background:linear-gradient(90deg,color-mix(in srgb,var(--agent) 12%,transparent),transparent)}
+@media(max-height:280px){.widget .teamstrip{display:none}}

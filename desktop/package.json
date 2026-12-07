@@ -1,0 +1,16 @@
+{
+  "name": "relay-desktop-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage": "node stage.mjs",
+    "dev": "npm run stage && tauri dev --config app/tauri.conf.json",
+    "build": "node build.mjs",
+    "check:package": "node package-check.mjs",
+    "build:signed": "node build.mjs --signed",
+    "check:release": "node release-check.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.3"
+  }
+}

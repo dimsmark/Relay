@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta name="studio-instance" content="__STUDIO_INSTANCE__"><meta name="studio-lan" content="__STUDIO_LAN__">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relay Studio</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="studio-widget.css"></head>
+<body class="widget">
+<div class="studio-project"><label for="studioProject">Project</label><select id="studioProject" aria-label="Studio project" disabled><option>Loading projects…</option></select></div>
+<div class="studio-toolbar"><div class="studio-rooms" role="group" aria-label="Studio rooms"><button data-room="all" hidden>All rooms</button><button data-room="workshop" aria-pressed="true">Workshop</button><button data-room="lounge" hidden>Lounge</button><button data-room="rest">Rest room <span id="sleepCount"></span></button><button data-room="gallery" hidden>Art room</button><button data-room="library" hidden>Library</button></div><span id="connection" role="status">Connecting…</span><button type="button" id="restartViewer" class="iconbtn">Restart viewer</button></div>
+<div id="scene" class="scene" aria-label="Live Relay studio">
+<div class="livebadge"><b class="signal"></b> LIVE VIEW</div>
+<canvas id="room" width="1080" height="360" aria-hidden="true"></canvas>
+<div class="actor" data-agent="codex"><button type="button" class="tag">Codex</button><canvas></canvas></div>
+<div class="actor" data-agent="claude"><button type="button" class="tag">Claude Code</button><canvas></canvas></div>
+</div>
+<div class="teamstrip"><div class="roster" id="roster" aria-label="Team"></div></div>
+<div id="widgetStatus" class="widget-status" role="status" hidden></div>
+<div id="notice" role="status" hidden></div>
+<script src="studio-widget-restart.js" defer></script>
+<script type="module" src="studio-widget.js"></script>
+</body></html>
