@@ -52,6 +52,7 @@ export function providerLimit(event, now = Date.now()) {
 export function waitStatus(wait, limits, now = Date.now()) {
   if (!wait?.agent) return {ready: false, unknown: true};
   const lim = limits?.[wait.agent];
+  if(lim?.manualWakeAt)return {ready:true,confirmed:false,manual:true,key:'manual:'+lim.manualWakeAt};
   if (!lim || (lim.model ?? null) !== (wait.model ?? null)) return {ready: true, confirmed: true, key: 'cleared:' + (wait.since || 0)};
   if (!lim.resetAt) return {ready: false, unknown: true};
   return lim.resetAt <= now ? {ready: true, resetAt: lim.resetAt, key: 'reset:' + lim.resetAt} : {ready: false, resetAt: lim.resetAt};
@@ -65,6 +66,7 @@ export function resumeAfterResets(store, {auto = false, held = false, now = Date
   const limits = store.providerLimits();
   let queued = 0;
   for (const w of store.limitWaits()) {
+    if(w.wait.manualHold)continue;
     const status = waitStatus(w.wait, limits, now);
     if (!status.ready || w.wait.attempted === status.key) continue;
     if (store.autoResume(w.projectId, w.id, status.key)) queued++;

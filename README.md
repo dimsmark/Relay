@@ -17,6 +17,8 @@ Relay is built for Windows. You can run it from source in your browser today. A 
 - **Work with either agent or both.** Use Codex or Claude on its own, or choose **Work together** for planning, implementation and review in your project folder.
 - **Set up your team.** Choose models, give each agent responsibilities, and add shared instructions per session.
 - **Steer work as it happens.** See streamed replies and tool activity, send follow-ups, answer questions, stop work and retry interrupted tasks.
+- **Recover from usage limits.** Use **Wake up** after restoring an agent’s allowance, or **Wake and retry** for the current conversation. Other waiting sessions stay waiting.
+- **Browse long conversations.** Open the latest 50 messages and load older history on demand. Search still covers the full conversation.
 - **Keep projects organized.** Separate projects and sessions, archive old conversations, restore them later, or delete broken sessions.
 - **Give agents shared context.** Use the Notebook for project notes and decisions, and the Gallery for outputs, references, annotations and comparisons.
 - **Continue a Claude conversation.** Attach a saved Claude Code session and optionally consult Codex without modifying the original transcript.
@@ -143,7 +145,7 @@ See [desktop build instructions](desktop/README.md) and the [release checklist](
 | `node` is not recognized | Install Node.js, reopen your terminal and check `node --version`. |
 | An agent is missing or signed out | Open **Settings → Agent setup**, check its executable path and follow the sign-in instructions. |
 | The selected model is rejected | Choose a model your provider account can use. |
-| An agent reaches its usage limit | Check the provider's allowance and retry when it is available. A reset countdown is an estimate, not confirmation. |
+| An agent reaches its usage limit | Check the provider's allowance, then use **Wake up** or **Wake and retry** in the Studio or team strip. Manual availability and reset countdowns remain unconfirmed until a run succeeds. |
 | Changes to Relay are not appearing | Wait until active tasks finish, then restart Relay to load the interface and backend together. |
 | Port 4317 is already occupied | Check whether Relay is already running, or set `RELAY_PORT` to an unused port before starting. |
 | A session is broken or no longer needed | Use its **⋯** menu to archive or delete it. |

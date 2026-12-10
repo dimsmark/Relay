@@ -4,7 +4,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { estimate } from './metrics.mjs';
 import { providerLimit } from './provider-limits.mjs';
-import { route, routes, stageAccess, legacyModes, agentIds, attachedMode, agentsMeta, assignments } from './public/routes.js';
+import { route, routes, stageAccess, legacyModes, agentIds, attachedMode, agentsMeta, assignments, section, verdict, objections } from './public/routes.js';
+import {summary, parseOptions} from './public/markdown.js';
 import { checkAnswers, answersText, skippedText } from './questions.mjs';
 import { connectionStore } from './project-connections.mjs';
 import { referenceStore } from './references.mjs';
@@ -221,9 +222,77 @@ export function openStore(directory, defaultFolder) {
       db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');throw error;}
   }
+  // Codex thread resume (agent-threads.mjs, docs/AGENT-THREADS.md): one row per session and agent.
+  // thread: the CLI's thread ID (null after a reset); config: what the thread depends on; cursor/open: the
+  // agent's own last message and earlier messages still running then (what the thread has not seen);
+  // head: a hash of the project context it was given; files: the file fingerprint at the end of its last turn;
+  // totals: the thread's cumulative usage, which the CLI reports instead of per-turn usage after a resume.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_threads (
+    session TEXT NOT NULL REFERENCES sessions(id), agent TEXT NOT NULL, thread TEXT, config TEXT,
+    cursor INTEGER NOT NULL DEFAULT 0, open TEXT, head TEXT, task INTEGER, files TEXT, totals TEXT,
+    turns INTEGER NOT NULL DEFAULT 0, context_tokens INTEGER, context_window INTEGER,
+    updated INTEGER NOT NULL, last_reset TEXT, PRIMARY KEY(session,agent))`);
+  const threadRow=r=>r&&{...r,open:json(r.open,[]),files:json(r.files,null),totals:json(r.totals,null)};
+  const agentThread=(sessionId,agent)=>threadRow(db.prepare('SELECT * FROM agent_threads WHERE session=? AND agent=?').get(sessionId,agent));
+  function saveAgentThread(sessionId,agent,t){
+    db.prepare(`INSERT INTO agent_threads(session,agent,thread,config,cursor,open,head,task,files,totals,turns,context_tokens,context_window,updated,last_reset)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session,agent) DO UPDATE SET thread=excluded.thread,config=excluded.config,cursor=excluded.cursor,
+      open=excluded.open,head=excluded.head,task=excluded.task,files=excluded.files,totals=excluded.totals,turns=excluded.turns,
+      context_tokens=excluded.context_tokens,context_window=excluded.context_window,updated=excluded.updated,last_reset=excluded.last_reset`)
+      .run(sessionId,agent,t.thread??null,t.config??null,t.cursor??0,JSON.stringify(t.open||[]),t.head??null,t.task??null,
+        t.files?JSON.stringify(t.files):null,t.totals?JSON.stringify(t.totals):null,t.turns??0,t.context_tokens??null,t.context_window??null,Date.now(),t.last_reset??null);
+  }
+  // Reset agent context: the next turn starts a fresh thread with the full prompt. Refused while the session runs a task.
+  function resetAgentThread(sessionId,agent,reason='reset'){
+    if(db.prepare("SELECT 1 FROM tasks WHERE state='running' AND session=?").get(sessionId))throw conflict('This session has a running task. Wait for it to finish or stop it first.');
+    db.prepare(`INSERT INTO agent_threads(session,agent,updated,last_reset) VALUES(?,?,?,?) ON CONFLICT(session,agent) DO UPDATE SET
+      thread=NULL,totals=NULL,turns=0,context_tokens=NULL,context_window=NULL,updated=excluded.updated,last_reset=excluded.last_reset`).run(sessionId,agent,Date.now(),reason);
+    return agentThreads(sessionId);
+  }
+  // The app's view (/api/session → agentThreads): null when the agent never had a thread in this session.
+  function agentThreads(sessionId){
+    const view=r=>r?{active:!!r.thread,turns:r.turns,contextTokens:r.context_tokens??null,updated:r.updated,lastReset:r.last_reset||null}:null;
+    return {codex:view(agentThread(sessionId,'codex'))};
+  }
   // With since (a server timestamp), only messages added or changed from then on.
-  const messages = (id,since=0) => db.prepare('SELECT id,author,text,state,detail,created,finished,mode,edits,access,stage,task,step,attempt,files,checks,attachments,delivered,receipt,version,model,input,read,write,output,reported,estimated,activity,configured,model_source,child_tracking,(submission LIKE \'answers:%\') AS answers FROM messages WHERE session=? AND (?=0 OR updated>=?) ORDER BY id').all(id,since,since)
+  const messageColumns='id,author,text,state,detail,created,finished,mode,edits,access,stage,task,step,attempt,files,checks,attachments,delivered,receipt,version,model,input,read,write,output,reported,estimated,activity,configured,model_source,child_tracking,(submission LIKE \'answers:%\') AS answers';
+  const messages = (id,since=0,from=0) => db.prepare('SELECT '+messageColumns+' FROM messages WHERE session=? AND (?=0 OR updated>=?) AND id>=? ORDER BY id').all(id,since,since,from)
     .map(m=>({...m,files:json(m.files,null),checks:json(m.checks,null),attachments:json(m.attachments,null)}));
+  function messagePage(id,{before=0,through=0,limit=50}={}){
+    if(through&&!db.prepare('SELECT 1 FROM messages WHERE session=? AND id=?').get(id,through))throw Object.assign(new Error('Message not found in this session.'),{status:404});
+    const rows=db.prepare('SELECT '+messageColumns+' FROM messages WHERE session=? AND (?=0 OR id<?) AND (?=0 OR id<=?) ORDER BY id DESC LIMIT ?').all(id,before,before,through,through,limit+1);
+    const hasOlder=rows.length>limit;
+    if(hasOlder)rows.pop();
+    const shaped=rows.reverse().map(m=>({...m,files:json(m.files,null),checks:json(m.checks,null),attachments:json(m.attachments,null)}));
+    return {messages:shaped,hasOlder,before:shaped[0]?.id||null};
+  }
+  // Control records are independent of transcript pages. Large prose and attachments
+  // stay out of these records; keep exact parsed values used by recovery and review controls.
+  function messageControls(id,since=0){
+    return messages(id,since).map(({text,attachments,...m})=>({...m,text:'',control:{
+      summary:summary(text,160),verdict:verdict(text),objections:objections(text),assignments:assignments(text),options:parseOptions(text),
+      followUps:[...new Set((section(text,'follow-?ups?|suggested next (steps|tasks)')||'').split('\n').map(l=>l.match(/^\s*(?:[-*+]|\d+[.)])\s+(.+)/)?.[1]?.replace(/\*\*/g,'').trim()).filter(t=>t&&!/^(none|n\/a)\b/i.test(t)))].slice(0,3),
+      sections:Object.fromEntries(['chosen approach','remaining uncertainty','next action','acceptance checks?','goal','constraints','assumptions','blockers'].map(name=>[name,section(text,name)?.slice(0,1400)??null]))
+    }}));
+  }
+  function wakeAgent(projectId,agent,detectedAt,taskId=null){
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const lim=providerLimits()[agent];
+      if(!lim||lim.detectedAt!==detectedAt)throw conflict('The recorded limit changed. Refresh and try again.');
+      let result=null;
+      if(taskId!=null){
+        const point=recoveryPoint(projectId,taskId);
+        if(!['waiting_limit','error'].includes(point.task.state)|| (point.task.wait?.agent||point.message?.author)!==agent)throw conflict('This task is not waiting for this agent.');
+        result=recover(projectId,taskId,'retry',null,null);
+      }
+      for(const w of limitWaits())if(w.wait.agent===agent){
+        db.prepare('UPDATE tasks SET wait=? WHERE id=?').run(JSON.stringify({...w.wait,manualHold:true}),w.id);
+      }
+      setProviderLimit(agent,{...lim,manualWakeAt:Date.now(),alert:false});
+      db.exec('COMMIT');return {ok:true,...result};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  }
   // claudeModel/codexModel: the models this task runs with (its settings copy); '' or null means the CLI default.
   const taskColumns="t.id,t.session,t.text,t.mode,t.access,t.state,t.created,t.started,t.finished,t.root,t.parent,t.kind,t.start_step,t.override,t.attachments,t.note,t.wait,t.side,json_extract(t.settings,'$.claudeModel') AS claudeModel,json_extract(t.settings,'$.codexModel') AS codexModel";
   const shapeTask=t=>t&&({...t,override:json(t.override,null),attachments:json(t.attachments,null),wait:json(t.wait,null),
@@ -870,6 +939,7 @@ export function openStore(directory, defaultFolder) {
       }
       db.prepare('DELETE FROM session_teams WHERE session IN '+list).run(...ids);
       db.prepare('DELETE FROM claude_sessions WHERE session IN '+list).run(...ids);
+      db.prepare('DELETE FROM agent_threads WHERE session IN '+list).run(...ids);
       db.prepare('DELETE FROM side_chats WHERE id IN '+list+' OR parent IN '+list).run(...ids,...ids);
       db.prepare('DELETE FROM messages WHERE session IN '+list).run(...ids);
       db.prepare('DELETE FROM tasks WHERE session IN '+list).run(...ids);
@@ -982,8 +1052,8 @@ export function openStore(directory, defaultFolder) {
   // Project connections, pinned references, Gallery briefs/reviews and side chats keep their own tables.
   const extras={...connectionStore(db),...referenceStore(db),...galleryStore(db),...sideChatStore(db)};
   return {...extras,collaborationWork,saveCollaborationWork,continueCollaboration,pairWork,savePairWork,pairWorkFor,relayNote,savePermission,permission,permissionsFor,settings, projects, project, createProject, defaultProject, sessions, session, messages, tasks, task, begin, startAgent, recordUsage, analytics,
-    claudeSession,claudeAttachment,attachClaude,claudeStarted,finishClaude,
-    phonePairing,rememberPhoneAddress,rememberPhoneSession,providerLimits,setProviderLimit,
+    claudeSession,claudeAttachment,attachClaude,claudeStarted,finishClaude,agentThread,saveAgentThread,resetAgentThread,agentThreads,
+    phonePairing,rememberPhoneAddress,rememberPhoneSession,providerLimits,setProviderLimit,wakeAgent,messagePage,messageControls,
     enqueue,askDirection,enqueueRecovery,recoveryPoint,claimNext,waiting,cancelQueued,holdTask,limitWaits,autoResume,stopWaiting,runningChildren,
     questionsFor,questionRounds,openQuestions,askQuestions,saveQuestionDraft,answerQuestions,
     decisions,addDecision,updateDecision,removeDecision,lineage,skipStage,addDirection,deliverDirections,claimDirections,editDirection,withdrawDirection,pendingDirections,attachmentInUse,

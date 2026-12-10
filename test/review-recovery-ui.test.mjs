@@ -191,7 +191,7 @@ test('health hints use the shared folder for shared stops and Separate copies fo
 // This verifies that recovery actions actually become buttons, not just helper return values.
 function renderCard(work,{step=6,state='blocked',decisionText=decision.text}={}){
   const task={...chain,text:'Finish the work',tasks:[],ids:new Set([1]),latest:{id:1,state},messages:[{...decision,task:1,text:decisionText},{step,task:1}]};
-  const nodes=Object.fromEntries(['#taskcard','#taskdetails','#sheetBody'].map(k=>[k,{innerHTML:'',dataset:{},scrollTop:0,querySelector:()=>null}]));
+  const nodes=Object.fromEntries(['#taskcard','#taskdetails','#sheetBody'].map(k=>[k,{innerHTML:'',dataset:{},scrollTop:0,querySelector:()=>null,insertAdjacentHTML(_position,html){this.innerHTML+=html;}}]));
   const empty=()=>'',noop=()=>{};
   const context=vm.createContext({...ui,
     $:selector=>nodes[selector],id:1,state:{settings:{},agents:{}},skew:0,document:{activeElement:null},
@@ -199,7 +199,7 @@ function renderCard(work,{step=6,state='blocked',decisionText=decision.text}={})
     permissionSummary:()=>null,stateLabels:{blocked:'Blocked',error:'Failed',stopped:'Stopped'},
     recoveryPoint:()=>({step,stage:routes.pair.stages[step],message:{detail:'specific failure reason'}}),
     verificationEvidence:()=>({files:[],checks:[]}),failedStates:['error','blocked','interrupted','stopped'],waitShort:()=>'',resetSeen:new Set(),
-    teamSummary:empty,snapFor:()=>null,permissionsHTML:empty,openRequest:()=>null,
+    teamSummary:empty,snapFor:()=>null,permissionsHTML:empty,openRequest:()=>null,agentContext:()=>null,agentContextHTML:empty,
     ids:['claude','codex'],continuedSession:()=>false,splitDetail:s=>[s],modelRetryHTML:()=>'<button data-with-model>Retry with model</button>',
     verdictHTML:empty,verificationHTML:empty,rememberSideLogs:noop,accessLabels:{},taskModelsHTML:empty,
     healthHTML:empty,briefHTML:empty,decisionHTML:empty,changesRow:empty,syncSheetButtons:noop,recoveryBusy:false

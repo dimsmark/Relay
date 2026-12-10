@@ -207,52 +207,146 @@ export function teamLines(team, agent, changed=false) {
     ...roles.map(([label,text]) => label+':\n'+text.slice(0,3000))];
 }
 
+// Prompt layout: the parts that rarely change come first and the parts that change every turn come last,
+// so consecutive turns share a long identical start. A cached-rate saving is not guaranteed: the prompt goes
+// out as one message that changes every turn, and newer OpenAI models only reuse a cache at message
+// boundaries. Check real usage before counting on it.
+// Each earlier message is rendered the same way every turn (its own fixed cap, never cut against a
+// shrinking budget), and when the history is too long the oldest messages are dropped in large fixed
+// steps, so the cut point stays put for many turns instead of moving with every new message.
+export const promptLimit = 90000;
+export const historyBudget = 70000;
+export const messageLimit = 24000;
+const historyStep = Math.floor(historyBudget / 4);
+// The index of the first message to keep: the smallest whole step that brings the total under budget.
+export function historyStart(sizes, budget=historyBudget, step=historyStep) {
+  const total = sizes.reduce((a, b) => a + b, 0);
+  if (total <= budget) return 0;
+  const cut = Math.ceil((total - budget) / step) * step;
+  let before = 0, i = 0;
+  while (i < sizes.length && before < cut) before += sizes[i++];
+  return i;
+}
+const handoffFloor = 4000;
+const directionsHeader = 'Messages the user added to this task, in chronological order. Handle them together as updates to the ongoing task. They take priority over earlier plans and decisions; revise anything they affect:';
+// The user's added messages within `space` characters. The newest is never shortened; older ones share an
+// even cap and are marked, and when even a short excerpt of each does not fit, the oldest are dropped with a count.
+export function fitDirections(list, space) {
+  const line = (d, cap) => cap == null || d.length <= cap ? '- ' + d : '- (shortened) ' + shorten(d, cap);
+  const size = (older, cap) => older.reduce((a, d) => a + line(d, cap).length + 1, 0);
+  const whole = [directionsHeader, ...list.map(d => line(d))];
+  if (whole.join('\n').length <= space) return whole;
+  const newest = list.at(-1);
+  const avail = space - directionsHeader.length - line(newest).length - 60;
+  let older = list.slice(0, -1), dropped = 0;
+  const minCap = 300;
+  while (older.length && size(older, minCap) > avail) { older = older.slice(1); dropped++; }
+  // The largest cap that fits.
+  let lo = Math.min(minCap, ...older.map(d => d.length)), hi = Math.max(0, ...older.map(d => d.length));
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (size(older, mid) <= avail) lo = mid; else hi = mid - 1; }
+  return [directionsHeader, ...(dropped ? ['- [' + dropped + ' earlier added message' + (dropped === 1 ? '' : 's') + ' omitted]'] : []),
+    ...older.map(d => line(d, lo)), line(newest)];
+}
 export function buildPrompt(agent, messages, handoff, edits, mode, stageInstruction, extras={}) {
   const role = mode==='collaborate'||agent==='codex'&&(mode==='continued'||mode==='consult'||mode==='direct')
     ? 'You are a collaborating agent for design, review and implementation.'
     : {codex:'You are the design and ideas partner.',claude:'You are the implementation partner.'}[agent];
-  const preamble=[...projectContext(extras.decisions||[], extras.notes, extras.profile), ...teamLines(extras.team, agent, extras.teamChanged)];
-  if(extras.goal&&extras.goal!==messages.findLast(m=>m.author==='user'&&m.state==='done')?.text)
-    preamble.push('Task goal (the request that started this task):',extras.goal.slice(0,6000));
-  if(extras.directions?.length)preamble.push('Messages the user added to this task, in chronological order. Handle them together as updates to the ongoing task. They take priority over earlier plans and decisions; revise anything they affect:',...extras.directions.map(d=>'- '+d));
+  // A resumed Codex thread (extras.resumed: {headChanged, briefing}) already holds the fixed rules, the project
+  // context and every earlier message, so only what is new is sent: context only when it changed.
+  const resumed = extras.resumed;
+  const context = [...projectContext(extras.decisions||[], extras.notes, extras.profile), ...teamLines(extras.team, agent, extras.teamChanged)];
+  // The core briefing (essential rules, project context and, in the handoff, the task goal) is repeated every
+  // resumed turn: Codex may have compacted its memory of the first turn into a summary that dropped them.
+  const head = resumed
+    ? ['Relay: you are continuing your earlier session in this conversation between the user and two AI agents, Codex and Claude Code. Only the messages added since your last turn follow; Relay’s saved conversation is the record, so if you do not clearly remember an earlier point, say so rather than guess. Your instructions for this turn follow the messages.',
+      'Core Relay rules, repeated each turn: refer to project files by project-relative path in backticks; share images with Markdown image syntax and descriptive alt text, wrapping paths with spaces in angle brackets; the user’s latest messages take priority over earlier plans.',
+      ...(resumed.headChanged ? (context.length ? ['The project context or team roles changed since your last turn. They are now:', ...context] : ['The project profile, decisions, notes and team roles were cleared since your last turn; earlier versions no longer apply.'])
+        : context.length ? ['Current project context and team roles (unchanged):', ...context] : [])]
+    : ['This is a conversation in Relay between the user and two AI agents, Codex and Claude Code.',
+      'When sharing an image in your reply, use Markdown image syntax with descriptive alt text and its project-relative file path or HTTPS URL. Wrap paths containing spaces in angle brackets.',
+      'When you refer to a project file, write its project-relative path in backticks (for example `src/app.js`); the user can click it to open the file.',
+      'Your instructions for this turn follow the conversation below.', ...context];
+  const done = messages.filter(m => m.state === 'done');
+  const user = done.findLast(m => m.author === 'user');
+  const tail = ['Your instructions for this turn. ' + role,
+    edits ? 'Make project changes only when requested by the user.' : 'This turn is read-only. Give your answer in chat.',
+    stageInstruction || (handoff ? stageInstructionFor(agent, mode) : 'Answer the latest user request in light of this conversation.'),
+    ...(extras.work ? ['Entries from another agent may carry "filesChanged" and "commandsRun": Relay recorded these from that agent’s tool calls. Inspect those files before relying on or repeating the work.'] : []),
+    ...(extras.questions ? [questionInstruction(extras.questions)] : []),
+    ...(resumed?.briefing || [])];
+  if(extras.goal&&extras.goal!==user?.text)
+    tail.push('Task goal (the request that started this task):',extras.goal.slice(0,6000));
+  const directionsAt = tail.length; // filled in once the rest of the prompt is measured
   if(extras.evidence){
     const {files=[],checks=[]}=extras.evidence;
-    preamble.push('Recorded evidence from the implementation (captured from the agent’s tool calls, independent of its report):',
+    tail.push('Recorded evidence from the implementation (captured from the agent’s tool calls, independent of its report):',
       files.length?'Files changed: '+files.slice(0,80).join(', '):'Files changed: none recorded.',
       checks.length?'Commands run:\n'+checks.slice(-30).map(c=>(c.ok?'  ✓ ':'  ✗ ')+c.command+(c.exit!=null?' (exit '+c.exit+')':'')).join('\n'):'Commands run: none recorded.');
   }
-  if(extras.note)preamble.push(extras.note);
+  if(extras.note)tail.push(extras.note);
   const attached=extras.attachments||[];
   if(attached.length){
-    preamble.push('The user attached these files to the request. They are saved in the project folder; open them with your tools (images and PDFs can be read directly):',...attached.map(attachmentLine));
-    if(agent==='codex'&&attached.some(a=>a.kind==='image'))preamble.push('The attached images are also included with this prompt.');
+    tail.push('The user attached these files to the request. They are saved in the project folder; open them with your tools (images and PDFs can be read directly):',...attached.map(attachmentLine));
+    if(agent==='codex'&&attached.some(a=>a.kind==='image'))tail.push('The attached images are also included with this prompt.');
   }
-  const context = [];
-  const user = messages.findLast(m => m.author === 'user' && m.state === 'done');
-  let remaining = 90000 - (user?.text.length || 0) - preamble.join('\n').length;
-  for (const entry of [...messages].reverse()) {
-    if (entry.state !== 'done') continue;
-    if (entry !== user && remaining <= 100) continue;
-    const text = entry === user ? entry.text : shorten(entry.text, remaining);
+  if (extras.directions?.length) {
+    // Added messages share what is left after the essentials: the latest request (in the history or restated)
+    // and a minimum of the latest handoff are reserved first.
+    const essentials = head.join('\n').length + tail.join('\n').length + 200
+      + (user ? JSON.stringify(user.text).length + 80 : 0) + handoffFloor;
+    tail.splice(directionsAt, 0, ...fitDirections(extras.directions, promptLimit - essentials));
+  }
+  const pieces = done.map(entry => {
     const files = entry.attachments?.length ? {attachments: entry.attachments.map(a => a.path)} : {};
     // Relay's own record of another agent's work (not its report), for a session owner catching up.
     if (extras.work && entry.author !== 'user' && entry.author !== agent) {
       if (entry.files?.length) files.filesChanged = entry.files.slice(0, 40);
       if (entry.checks?.length) files.commandsRun = entry.checks.slice(-15).map(c => (c.ok ? 'ok: ' : 'failed: ') + c.command);
     }
-    const piece = JSON.stringify({ author: entry.author, text, ...files });
-    context.unshift(piece);
-    if (entry !== user) remaining -= piece.length;
+    // The latest user request is never shortened; everything else has its own fixed cap.
+    return JSON.stringify({ author: entry.author, text: entry === user ? entry.text : shorten(entry.text, messageLimit), ...files });
+  });
+  const fixed = head.join('\n').length + tail.join('\n').length + 200;
+  const room = promptLimit - fixed;
+  const sizes = pieces.map(p => p.length + 1);
+  const userIndex = done.indexOf(user);
+  const restated = 'The user’s latest request (earlier in this task):';
+  // A fixed history budget keeps the cut point stable; it only shrinks when the head and tail are unusually large.
+  // The latest request is always included: when the cut drops it, it is repeated at the end, so its space is
+  // reserved before the history is chosen. Cutting more can only drop it, so this settles in two passes.
+  let start = 0, reserve = 0;
+  for (;;) {
+    start = historyStart(sizes, Math.max(0, Math.min(historyBudget, room - reserve - handoffFloor)));
+    const need = user && userIndex < start ? user.text.length + restated.length + 2 : 0;
+    if (need <= reserve) break;
+    reserve = need;
   }
-  return ['This is a conversation in Relay. ' + role,
-    'When sharing an image in your reply, use Markdown image syntax with descriptive alt text and its project-relative file path or HTTPS URL. Wrap paths containing spaces in angle brackets.',
-    'When you refer to a project file, write its project-relative path in backticks (for example `src/app.js`); the user can click it to open the file.',
-    edits ? 'Make project changes only when requested by the user.' : 'This turn is read-only. Give your answer in chat.',
-    stageInstruction || (handoff ? stageInstructionFor(agent, mode) : 'Answer the latest user request in light of this conversation.'),
-    ...(extras.work ? ['Entries from another agent may carry "filesChanged" and "commandsRun": Relay recorded these from that agent’s tool calls. Inspect those files before relying on or repeating the work.'] : []),
-    ...(extras.questions ? [questionInstruction(extras.questions)] : []),
-    ...preamble,
-    'Conversation in chronological order (JSON lines):', ...context].join('\n');
+  const omitted = n => '[' + n + ' earlier message' + (n === 1 ? '' : 's') + ' omitted]';
+  const history = pieces.slice(start);
+  // The latest agent reply is the handoff this turn builds on: when the cut drops it, keep it anyway,
+  // shortened to the space that is left.
+  const reply = done.findLastIndex(m => m.author !== 'user');
+  let kept = null;
+  if (reply >= 0 && reply < start) {
+    const entry = done[reply];
+    const space = room - reserve - sizes.slice(start).reduce((a, b) => a + b, 0)
+      - JSON.stringify({ author: entry.author, text: '' }).length - 200;
+    // JSON escaping can lengthen the text by up to six times, so search for the longest excerpt whose
+    // rendered line fits rather than subtracting the overflow, which can overshoot to nothing.
+    const empty = JSON.stringify({ author: entry.author, text: '' }).length;
+    const render = limit => JSON.stringify({ author: entry.author, text: shorten(entry.text, limit) });
+    let lo = 0, hi = Math.min(space, messageLimit, entry.text.length);
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (render(mid).length - empty <= space) lo = mid; else hi = mid - 1; }
+    if (lo >= Math.min(200, entry.text.length)) kept = render(lo);
+  }
+  if (kept) {
+    if (start > reply + 1) history.unshift(omitted(start - reply - 1));
+    history.unshift(kept);
+    if (reply) history.unshift(omitted(reply));
+  } else if (start) history.unshift(omitted(start));
+  if (user && userIndex < start) tail.push(restated, user.text);
+  if (resumed && !history.length) history.push('(none)');
+  return [...head, resumed ? 'Messages added since your last turn, in chronological order (JSON lines):' : 'Conversation in chronological order (JSON lines):', ...history, '', ...tail].join('\n');
 }
 function stageInstructionFor(agent,mode){
   const index=route(mode).indexOf(agent);
@@ -288,17 +382,23 @@ export const commandTools=process.platform==='win32'?'Bash,PowerShell':'Bash';
 // `permission`: a grant from permissions.mjs (Claude Code, Project edits only). With it, Claude may run
 // commands, and each one Claude Code would ask about is asked in Relay through the permission-prompt tool;
 // without it, commands stay unavailable as before. Reads and edits outside the folder stay refused by --restricted.
-export function launchArgs(agent, access, model, images=[], continuation=null, {windowsSandbox=codexWindowsSandbox(), permission=null}={}) {
+// Codex thread resume (agent-threads.mjs): `persist` saves the thread instead of --ephemeral; `thread` continues
+// that saved thread with `exec … resume <id>`. Sandbox and config options belong to `exec`, so they come first.
+export function launchArgs(agent, access, model, images=[], continuation=null, {windowsSandbox=codexWindowsSandbox(), permission=null, thread=null, persist=false}={}) {
   if(!['full','project','read'].includes(access))throw new Error('Unknown agent access mode.');
   if(agent==='codex'){
+    if(thread!=null&&!/^[0-9a-f-]{8,64}$/i.test(thread))throw new Error('Invalid Codex thread ID.');
     const sandbox={full:'danger-full-access',project:'workspace-write',read:'read-only'}[access];
     // "--image=<file>" keeps each value to one file; Codex splits image lists on commas.
     const attach=images.filter(file=>!file.includes(',')).slice(0,5).map(file=>'--image='+file);
     const limited=access!=='full';
     // Full access keeps the user's config (and so its Windows sandbox) and needs no sandbox anyway.
     const keepSandbox=limited&&windowsSandbox&&/^[A-Za-z0-9_-]+$/.test(windowsSandbox)?['-c','windows.sandbox="'+windowsSandbox+'"']:[];
-    return ['exec',...attach,...(model||defaultCodexModel?['--model',model||defaultCodexModel]:[]),'--json','--ephemeral',...(limited?['--ignore-user-config']:[]),
-      '--skip-git-repo-check','-c','approval_policy="never"',...keepSandbox,'--sandbox',sandbox,'-'];
+    const modelArgs=model||defaultCodexModel?['--model',model||defaultCodexModel]:[];
+    const common=['--json',...(persist||thread?[]:['--ephemeral']),...(limited?['--ignore-user-config']:[]),
+      '--skip-git-repo-check','-c','approval_policy="never"',...keepSandbox,'--sandbox',sandbox];
+    if(thread)return ['exec',...common,'resume',thread,...attach,...modelArgs,'-'];
+    return ['exec',...attach,...modelArgs,...common,'-'];
   }
   const base=['-p','--verbose','--output-format','stream-json'];
   if(continuation){
@@ -505,15 +605,19 @@ export function agentEnvironment(source=process.env, platform=process.platform) 
   return env;
 }
 
-function runProcess({agent, model, folder, prompt, access, images=[], continuation=null, onSession, timeouts=timeoutsFrom(), onUpdate, onUsage, onEvidence, onActivity, onChildren, signal, grant=null}) {
+// `thread` (Codex only, when thread resume is on): {id} continues that saved thread, {id:null} starts a saved
+// one. onThread receives the thread ID Codex reports. A rejection carries `beforeWork` when the CLI exited
+// before reporting a thread or any item, i.e. nothing of the turn can have run (a resume of a missing thread).
+function runProcess({agent, model, folder, prompt, access, images=[], continuation=null, thread=null, onThread, onSession, timeouts=timeoutsFrom(), onUpdate, onUsage, onEvidence, onActivity, onChildren, signal, grant=null}) {
   return new Promise((resolve, reject) => {
     const bin = command(agent);
-    if (!bin) return reject(new Error(agent + ' CLI was not found. Check Settings → Agent setup.'));
+    if (!bin) return reject(Object.assign(new Error(agent + ' CLI was not found. Check Settings → Agent setup.'), {beforeWork: true}));
+    const threadArgs = agent==='codex'&&thread ? {thread: thread.id||null, persist: true} : {};
     // Only the grant is passed, so the Codex Windows sandbox default (codexWindowsSandbox) still applies.
-    const args = [...bin.args, ...launchArgs(agent,access,model,agent==='codex'?images:[],continuation,{permission:grant})];
+    const args = [...bin.args, ...launchArgs(agent,access,model,agent==='codex'?images:[],continuation,{permission:grant,...threadArgs})];
     const child = spawn(bin.file, args, {cwd: folder, env: agentEnvironment(), shell: false, windowsHide: true, stdio: 'pipe'});
     const parser = createParser(agent,{prompting:!!grant});
-    let asking = false;
+    let asking = false, worked = false;
     let diagnostic = '', timedOut = null, evidenceKey = '', lastEvent = Date.now(), sessionError=null, confirmedSession=false;
     const kill = () => {
       if (!child.pid || child.exitCode !== null) return;
@@ -542,6 +646,10 @@ function runProcess({agent, model, folder, prompt, access, images=[], continuati
       let e;
       try { e = JSON.parse(line); } catch { return; }
       lastEvent = Date.now();
+      if(agent==='codex'){
+        if(e.type==='thread.started'&&e.thread_id){worked=true;onThread?.(String(e.thread_id));}
+        if(/^(turn|item)\./.test(e.type||''))worked=true;
+      }
       if(continuation && e.type==='system' && e.subtype==='init'){
         try {
           if(e.session_id!==continuation.native_id)throw new Error('Claude returned an unexpected session ID.');
@@ -559,12 +667,16 @@ function runProcess({agent, model, folder, prompt, access, images=[], continuati
       if (onEvidence && key !== evidenceKey) { evidenceKey = key; onEvidence(evidence); }
     });
     const cleanup = () => { clearInterval(timer); signal.removeEventListener('abort', kill); };
-    child.on('error', error => { cleanup(); reject(error); });
+    child.on('error', error => { cleanup(); reject(Object.assign(error, {beforeWork: !worked})); });
     child.on('close', code => {
       cleanup();
       const {answer, providerError} = parser.state;
       if(sessionError)return reject(sessionError);
       if (signal.aborted) return reject(new Error('Stopped by you.'));
+      if (code !== 0 && !worked && agent === 'codex' && thread?.id) {
+        const raw = String(diagnostic.trim() || 'Codex exited without starting.').slice(-1800);
+        return reject(Object.assign(new Error(explainError(agent, raw)), {beforeWork: true, providerLimit: parser.state.limit || providerLimit({message: raw})}));
+      }
       if (timedOut) return reject(new Error(timedOut.command
         ? 'A command the agent started produced no progress events for ' + minutes(timedOut.quiet) + ', so Relay stopped it. Raise “Silent command limit” in Settings if your builds or tests run longer.'
         : 'The agent sent no progress events for ' + minutes(timedOut.quiet) + ', so Relay stopped it. You can change this in Settings → Long-running tasks.'));

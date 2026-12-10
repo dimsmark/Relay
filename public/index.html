@@ -225,6 +225,7 @@
 <button type="button" id="dotsOpen" class="button">Preview for Dots</button></section>
 <details id="dotsLiveScope" data-browser-only><summary>Proposed live Dots scope · disabled</summary><div id="dotsLiveScopeBody"><p class="muted small">Open to inspect the proposed data, recipient, transport and revocation scope. Opening sends nothing to Dots.</p></div></details>
 <label class="field">Codex model<input id="codexModel" list="codexChoices" maxlength="180" autocomplete="off"><small>Choose a suggestion or enter a model available to your Codex login. In the desktop app, blank uses the CLI default.</small></label>
+<label class="check"><input type="checkbox" id="codexThreadResume">Continue Codex sessions (experimental). Keeps Codex’s earlier context within each conversation; savings vary. Off by default. Applies to future turns.</label>
 <datalist id="codexChoices"><option value="gpt-6-astra"></option><option value="gpt-5.6-sol"></option><option value="gpt-5.6-terra"></option><option value="gpt-5.6-luna"></option><option value="gpt-5.5"></option></datalist>
 <label class="field">Claude Code model<input id="claudeModel" list="claudeChoices" maxlength="180" autocomplete="off" placeholder="Claude Code default"><small>Choose an alias, enter a full model ID, or leave blank for the CLI default.</small></label>
 <datalist id="claudeChoices"><option value="sonnet"></option><option value="opus"></option><option value="fable"></option><option value="haiku"></option></datalist>

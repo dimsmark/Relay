@@ -118,7 +118,7 @@ const folderBusy=project=>queue.running.find(j=>j.projectId===project.id||store.
 function turnBlocked(job,agent,model,{explicit}){
   if(explicit)return null;
   const lim=store.providerLimits()[agent];
-  if(!lim||(lim.model??null)!==(model||null))return null;
+  if(!lim||lim.manualWakeAt||(lim.model??null)!==(model||null))return null;
   const now=Date.now();
   const current=lim.resetAt?lim.resetAt>now:now-(lim.detectedAt||0)<5*3600000;
   if(!current)return null;
@@ -196,7 +196,7 @@ function usesCopies(task){
 }
 const copiesMessage='This Build together task was started when the agents worked in separate Git copies. Relay no longer uses copies (both agents now work directly in your folder), so it can’t continue. Start a new task with the same request. You can still remove its copies in Details → Separate copies → Discard.';
 function currentSettings(){
-  return {codexModel:defaultCodexModel,claudeModel:'',...defaultTimeouts,...store.settings()};
+  return {codexModel:defaultCodexModel,claudeModel:'',codexThreadResume:false,...defaultTimeouts,...store.settings()};
 }
 // Settings → Long-running tasks: minutes without progress events before Relay stops a run.
 function minutesSetting(value,fallback,label){
@@ -495,11 +495,16 @@ const server=http.createServer(async(req,res)=>{
       // With since, only messages added or changed from then on; the app merges them by id.
       const since=Number(url.searchParams.get('since')||0);
       if(!Number.isSafeInteger(since)||since<0)throw issue(400,'Invalid timestamp.');
+      const paged=url.searchParams.get('paged')==='1';
+      const before=Number(url.searchParams.get('before')||0),through=Number(url.searchParams.get('through')||0),from=Number(url.searchParams.get('from')||0);
+      if(![before,through,from].every(n=>Number.isSafeInteger(n)&&n>=0)||before&&through)throw issue(400,'Invalid message cursor.');
+      if(before||through)return send(200,store.messagePage(id,{before,through}));
+      const history=paged&&!since?store.messagePage(id,{through}):null;
       const now=Date.now();
       const limits=store.providerLimits();
       // A task waiting for a usage limit carries whether that reset has arrived (the notice on the task bar).
       const tasks=store.tasks(id).map(t=>t.state==='waiting_limit'?{...t,waitStatus:waitStatus(t.wait,limits,now)}:t);
-      return send(200,{archived:!!store.session(id).archived,claude:claudeInfo(id),team:store.sessionTeam(id),messages:store.messages(id,since),tasks,snapshots:store.snapshotSummary(id),questions:store.questionsFor(id),children:store.childRuns(id),pairWork:store.pairWorkFor(id).map(pairView),
+      return send(200,{archived:!!store.session(id).archived,claude:claudeInfo(id),team:store.sessionTeam(id),agentThreads:store.agentThreads(id),messages:history?.messages||store.messages(id,since,paged?from:0),...(history?{history:{hasOlder:history.hasOlder,before:history.before}}:{}),...(paged?{controls:store.messageControls(id,since)}:{}),tasks,snapshots:store.snapshotSummary(id),questions:store.questionsFor(id),children:store.childRuns(id),pairWork:store.pairWorkFor(id).map(pairView),
         // This conversation's permission requests (pending and answered), oldest first; each names its message.
         permissions:store.permissionsFor(id).map(r=>publicRecord(permissions.pending(p=>p.id===r.id)[0]||r)),now,partial:since>0});
     }
@@ -860,6 +865,21 @@ const server=http.createServer(async(req,res)=>{
       }
       throw issue(400,'Unknown action.');
     }
+    if(name==='/api/agent/wake'){
+      const project=selectedProject(data.project);
+      if(!agentIds.includes(data.agent)||!Number.isSafeInteger(data.detectedAt)||(data.task!=null&&!Number.isSafeInteger(data.task)))throw issue(400,'Choose an agent and its current limit.');
+      if(data.task!=null){const t=projectTask(project,data.task);if(usesCopies(t))throw issue(409,copiesMessage);}
+      const result=store.wakeAgent(project.id,data.agent,data.detectedAt,data.task);
+      if(result.task)dispatch();
+      return send(200,result);
+    }
+    if(name==='/api/agent-context/reset'){
+      // Reset agent context: the agent's next turn in this session starts a fresh thread with the full conversation.
+      const project=selectedProject(data.project);
+      if(data.agent!=='codex')throw issue(400,'Only Codex keeps a saved session that can be reset.');
+      const id=projectSession(typeof data.session==='string'?data.session:'',project).id;
+      return send(200,{agentThreads:store.resetAgentThread(id,'codex','reset')});
+    }
     if(name==='/api/limit-alert'){
       selectedProject(data.project);
       if(!agentIds.includes(data.agent))throw issue(400,'Choose an agent.');
@@ -949,7 +969,9 @@ const server=http.createServer(async(req,res)=>{
       if(![1,2,3,4].includes(concurrency))throw issue(400,'Tasks at the same time must be 1, 2, 3 or 4.');
       // Restart held tasks when a limit resets: off unless the user turns it on (it can spend while they're away).
       const autoResume=data.autoResume===undefined?prior.autoResume===true:data.autoResume===true;
-      store.saveSettings({...prior,codexModel,claudeModel,rates,discussionRounds,limits,alerts,idleMinutes,commandMinutes,askQuestions,concurrency,autoResume});
+      // Codex thread resume (docs/AGENT-THREADS.md): experimental, off unless the user turns it on.
+      const codexThreadResume=data.codexThreadResume===undefined?prior.codexThreadResume===true:data.codexThreadResume===true;
+      store.saveSettings({...prior,codexModel,claudeModel,rates,discussionRounds,limits,alerts,idleMinutes,commandMinutes,askQuestions,concurrency,autoResume,codexThreadResume});
       try{limitResets();}catch(error){console.error('Limit resets:',error.message);}
       // A higher limit (or a removed daily limit) may let queued tasks start now.
       dispatch();return send(200,{ok:true});

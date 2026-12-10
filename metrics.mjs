@@ -3,7 +3,12 @@ export function meter(agent, event) {
   if (agent === 'codex' && event.type === 'turn.completed' && event.usage) {
     const u = event.usage;
     const read = count(u.cached_input_tokens);
-    return {input: Math.max(0, count(u.input_tokens) - read), read, write: 0, output: count(u.output_tokens), cost: null, model: event.model || null};
+    const write = count(u.cache_write_input_tokens);
+    // Assume cache writes are included in input_tokens, like cached reads, to
+    // keep billing categories disjoint. Recorded CLI samples have zero writes;
+    // verify this assumption against a real nonzero-write event. Older CLIs
+    // omit the write field.
+    return {input: Math.max(0, count(u.input_tokens) - read - write), read, write, output: count(u.output_tokens), cost: null, model: event.model || null};
   }
   if (agent === 'claude' && event.type === 'result') {
     const models = Object.entries(event.modelUsage || {});

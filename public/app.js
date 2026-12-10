@@ -19,6 +19,7 @@ import {createSideChats} from './side-chats-ui.js';
 import {createWorkspaceTools} from './workspace-tools.js';
 import {createGalleryReview} from './gallery-review.js';
 import {isSharedWork, sharedRecovery, sharedFolderHTML} from './shared-folder.js';
+import {agentContextHTML} from './agent-context.js';
 
 const $=s=>document.querySelector(s);
 const all=s=>Array.from(document.querySelectorAll(s));
@@ -64,12 +65,13 @@ const recoverableStates=[...failedStates,'paused','blocked','waiting_limit'];
 const resetTime=ms=>new Date(ms).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'});
 // What a task held by a usage limit waits for, in one sentence (task bar and Details).
 function waitText(t,point){
-  const w=t.wait||{},ws=t.waitStatus||{},who=agentName(w.agent||point?.stage.agent),when=ws.resetAt||w.resetAt,auto=state?.settings?.autoResume===true;
+  const w=t.wait||{},ws=t.waitStatus||{},who=agentName(w.agent||point?.stage.agent),when=ws.resetAt||w.resetAt,auto=state?.settings?.autoResume===true&&!w.manualHold;
+  if(ws.manual)return who+': allowance marked available by you, not yet confirmed. Resume when you’re ready.';
   if(ws.ready)return (ws.confirmed?who+' is available again: a run succeeded.':who+'’s usage limit was expected to reset '+resetTime(when)+'. That is the provider’s estimate, not confirmed.')+(auto?' Relay resumes this task on its own.':' Resume when you’re ready.');
   if(ws.unknown||!when)return who+' reported no reset time, so Relay won’t resume this task by itself. Resume or retry when your allowance is back.';
   return 'Waits for '+who+'’s reset, expected '+resetTime(when)+'. '+(auto?'Relay resumes it then.':'Relay shows Resume here then. To resume held tasks by themselves, turn it on in Settings.');
 }
-const waitShort=t=>{const w=t.wait||{},ws=t.waitStatus||{},when=ws.resetAt||w.resetAt;return ws.ready?'Reset reached':'Waits for '+agentName(w.agent)+'’s reset'+(when?' (~'+time(when)+')':'');};
+const waitShort=t=>{const w=t.wait||{},ws=t.waitStatus||{},when=ws.resetAt||w.resetAt;return ws.manual?'Marked available':ws.ready?'Reset reached':'Waits for '+agentName(w.agent)+'’s reset'+(when?' (~'+time(when)+')':'');};
 const resetSeen=new Set();
 const headings={studio:'Workspace',sessions:'All sessions',search:'Search',analytics:'Usage & costs'};
 // "@codex …" or "@claude …" sends just that message to one agent.
@@ -85,14 +87,36 @@ let legacy=false, skew=0, followNext=true, sideTab='deliverables';
 let selectedSession=null,showArchived=false,archivedSessions=[],archivesLoaded=false,archivesLoading=false,archivesError='',sessionAction=null,sessionActionBusy=false,sessionMenuTarget=null;
 // Incremental transcript sync: the session last loaded and the server time to ask for changes from.
 let syncedId='', syncedSince=0, boot=null, restarting=false;
+let controlRecords=[],historyBefore=null,historyMore=false,historyLoading=false,historyError=false,historyOwner='';
+const messageSection=(m,name)=>m.control?m.control.sections[name]:section(m.text,name);
+const messageVerdict=m=>m?.control?m.control.verdict:verdict(m?.text);
+const mergeMessages=(old,rows)=>[...new Map([...old,...rows].map(m=>[m.id,m])).values()].sort((a,b)=>a.id-b.id);
 // Restore points of this session's tasks, and a message to scroll to once it is loaded (from search).
 let snaps=[], revealAfter=null, childRecords=[], pairRecords=[], permissionRecords=[];
 const permissionBusy=new Set(),permissionErrors=new Map(),permissionSent=new Set();
 let recoveryBusy=false;
+let agentThreads=null,contextOwner='',contextResetting='';
+function agentContext(){
+  if(!id||contextOwner!==id||!agentThreads?.codex)return null;
+  return {thread:agentThreads.codex,session:id,title:currentSession()?.title,
+    busy:tasks.some(t=>t.state==='running')||state?.active?.session===id||(state?.sides||[]).some(s=>s.session===id),
+    resetting:contextResetting===id,enabled:state?.settings?.codexThreadResume===true};
+}
+document.addEventListener('click',async e=>{
+  const button=e.target.closest('[data-reset-context]');if(!button||button.disabled)return;
+  const context=agentContext();if(!context||context.session!==button.dataset.resetContext||context.busy||contextResetting)return;
+  const session=id,project=projectId;contextResetting=session;alertMsg();render();
+  try{
+    const result=await api('agent-context/reset',{session,agent:'codex'});
+    if(id===session&&projectId===project){agentThreads=result.agentThreads;toast('Codex will start fresh next turn. Your conversation is kept.');}
+    await refresh();
+  }catch(error){if(id===session&&projectId===project)alertMsg(error.message);}
+  finally{contextResetting='';render();}
+});
 const opened=new Map(), rendered=new Map();
 // Clicking a character or workstation: jump to that agent's running message, or address them next.
 function pickAgent(agent){
-  const message=records.findLast(m=>m.author===agent&&m.state!=='skipped');
+  const message=mergeMessages(controlRecords,records).findLast(m=>m.author===agent&&m.state!=='skipped');
   if(message){reveal(message.id);return;}
   setMode(agent);$('#prompt').focus();
 }
@@ -106,7 +130,27 @@ const setScene=startStudio({onPick:pickAgent,onStage:reveal,onSettings:()=>setti
   onAttention:()=>{if(openRequest()){openSheet('questions');return;}$('#taskcard').scrollIntoView({block:'nearest'});($('#taskcard .button.primary')||$('#taskcard button'))?.focus();},
   onLimitAction:(agent,action)=>limitAction(agent,action)});
 // Options next to an agent that reached its provider limit: hand the step to another agent, or alert at the reset.
+function wakeTask(agent){
+  const t=mainTasks().at(-1),c=chains().at(-1),last=c?.messages.findLast(m=>m.task===t?.id&&m.step!=null);
+  return t&&['waiting_limit','error'].includes(t.state)&&(t.wait?.agent||last?.author)===agent?t.id:null;
+}
+function wakeButtons(agent){
+  const lim=state?.providerLimits?.[agent];
+  if(!lim||lim.manualWakeAt)return '';
+  return '<button type="button" class="button" title="'+esc(agentName(agent)+(lim.model?' ('+lim.model+')':' (CLI default / unknown model)'))+'" data-wake="'+agent+'">Wake up '+esc(agentName(agent))+'</button>'+(wakeTask(agent)?'<button type="button" class="button" data-wake="'+agent+'" data-retry>Wake and retry</button>':'');
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-wake]');if(b)limitAction(b.dataset.wake,b.hasAttribute('data-retry')?'wake-retry':'wake');});
 async function limitAction(agent,action){
+  if(action==='wake'||action==='wake-retry'){
+    if(recoveryBusy)return;
+    recoveryBusy=true;
+    try{const lim=state?.providerLimits?.[agent];if(!lim)return;
+      const task=action==='wake-retry'?wakeTask(agent):null;
+      if(action==='wake-retry'&&!task)throw Error('There is no blocked task for this agent in this conversation.');
+      await api('agent/wake',{agent,detectedAt:lim.detectedAt,...(task?{task}:{})});
+      toast(agentName(agent)+(lim.model?' ('+lim.model+')':'')+': allowance marked available by you. Other waiting sessions stay waiting.');await refresh();
+    }catch(error){alertMsg(error.message);}finally{recoveryBusy=false;}return;
+  }
   if(action==='switch'){
     const select=$('#switchAgent');
     if(!select){toast('There is no failed step to hand over right now. Start the work with another agent instead, or wait for the reset.');return;}
@@ -496,9 +540,9 @@ function roster(){
     // The team strip describes this project, like the room above it.
     const side=(state?.sides||[]).filter(r=>r.agent===key).length;
     const away=projectRunning(state).filter(r=>r.agent===key&&r.task!==state?.active?.id&&!r.side).length;
-    const status=on?((lane?lane.phase:state.active.phase)||'Working')+(side?' · +side question':''):available===false?'Offline':side?'Answering a side question':away?(away>1?'Other tasks ×'+away:'Other task'):sleeping(lim,Date.now()+skew,model)?'Asleep':available?(otherModelLimited(lim,Date.now()+skew,model)?'Idle · '+lim.model+' limited':'Idle'):'Offline';
+    const status=on?((lane?lane.phase:state.active.phase)||'Working')+(side?' · +side question':''):available===false?'Offline':side?'Answering a side question':away?(away>1?'Other tasks ×'+away:'Other task'):sleeping(lim,Date.now()+skew,model)?'Asleep':available?(lim?.manualWakeAt?'Available · unconfirmed':otherModelLimited(lim,Date.now()+skew,model)?'Idle · '+lim.model+' limited':'Idle'):'Offline';
     return '<button class="party'+(on?' on':'')+'" data-select="'+key+'" title="Ask '+p.name+'" style="--agent:'+p.color+'"><span class="portrait"><canvas></canvas></span><span class="who"><strong>'+p.name+'</strong><small>'+esc(p.role)+'</small></span><span class="state '+(on||side||away?'busy':available?'':'off')+'">'+esc(status)+'</span></button>';
-  }).join('');
+  }).join('')+((buttons)=>buttons?'<div class="wake-controls">'+buttons+'</div>':'')(ids.map(a=>wakeButtons(a)).join(''));
   if($('#roster').dataset.html===html)return;
   $('#roster').dataset.html=html;$('#roster').innerHTML=html;
   for(const b of all('[data-select]')){drawPerson(b.querySelector('canvas'),b.dataset.select);b.onclick=()=>{setMode(b.dataset.select);$('#prompt').focus();};}
@@ -562,9 +606,10 @@ function chains(){
     if(!map.has(root))map.set(root,{root,tasks:[],mode:t.mode,text:t.text,access:t.access});
     map.get(root).tasks.push(t);
   }
+  const messages=historyOwner===id?mergeMessages(controlRecords,records):records;
   for(const c of map.values()){
     c.latest=c.tasks.at(-1);c.ids=new Set(c.tasks.map(t=>t.id));
-    c.messages=records.filter(m=>m.task!=null&&c.ids.has(m.task));
+    c.messages=messages.filter(m=>m.task!=null&&c.ids.has(m.task));
     c.started=c.tasks.find(t=>t.started)?.started??null;
     c.finished=c.latest.finished;
   }
@@ -599,7 +644,7 @@ function pairDecisionRecovery(chain,resumeStep=recoveryStep(chain).step){
   const step=routes.pair.stages.findIndex(s=>s.role==='assign');
   if(resumeStep<=step)return null;
   const decided=chain.messages.findLast(m=>m.state==='done'&&m.step===step);
-  const parsed=assignments(decided?.text);
+  const parsed=decided?.control?.assignments||assignments(decided?.text);
   if(parsed.found&&parsed.value&&!parsed.problem)return null;
   return {step,kind:'decision',title:'Decide needs assignments',action:'Retry Decide',
     detail:'Decide '+(parsed.problem?parsed.problem:'did not save a valid relay-assignments block')+'. Add direction describing the work, then retry Decide. Saved files are kept.'};
@@ -660,7 +705,7 @@ function teamSummary(chain,running){
     if(chain.latest.note)return chain.latest.note;
     if(chain.latest.state!=='done')return '';
     const reviews=chain.messages.filter(m=>m.step===3&&m.state==='done');
-    return reviews.length?['claude','codex'].map(a=>agentName(a)+': '+(verdictLabels[verdict(reviews.findLast(m=>m.author===a)?.text)]||'Review not verified')).join(' · '):'Request handled directly';
+    return reviews.length?['claude','codex'].map(a=>agentName(a)+': '+(verdictLabels[messageVerdict(reviews.findLast(m=>m.author===a))]||'Review not verified')).join(' · '):'Request handled directly';
   }
   const stages=routes[chain.mode]?.stages||[];
   if(!stages.some(s=>s.role))return '';
@@ -669,9 +714,9 @@ function teamSummary(chain,running){
   if(current)parts.push(state.active.pausing?'Pausing after this stage':rolePhase[current.role]);
   const challenge=done.filter(m=>role(m)==='challenge').at(-1),check=done.filter(m=>role(m)==='verify').at(-1);
   const lastDecide=done.filter(m=>role(m)==='decide').at(-1);
-  if(check&&(!lastDecide||check.id>lastDecide.id))parts.push(verdictLabels[verdict(check.text)]||'Verified');
+  if(check&&(!lastDecide||check.id>lastDecide.id))parts.push(verdictLabels[messageVerdict(check)]||'Verified');
   else if(lastDecide)parts.push(chain.messages.some(m=>m.stage==='Direction'&&m.id>lastDecide.id)?'New direction: decision will be revisited':'Decision recorded');
-  else if(challenge){const n=objections(challenge.text)?.length||0;parts.push(n?agentName(challenge.author)+' raised '+n+' concern'+(n>1?'s':''):'No open objections');}
+  else if(challenge){const n=(challenge.control?challenge.control.objections:objections(challenge.text))?.length||0;parts.push(n?agentName(challenge.author)+' raised '+n+' concern'+(n>1?'s':''):'No open objections');}
   if(current)parts.push((state.active.lanes?.length>1?'Both agents':state.active.lanes?.length?agentName(state.active.lanes[0].agent):agentName(state.active.agent))+' '+roleVerb[current.role]);
   return parts.join(' · ');
 }
@@ -680,8 +725,8 @@ function decisionHTML(chain){
   const stages=routes[chain.mode]?.stages||[];
   const m=chain.messages.filter(x=>x.state==='done'&&stages[x.step]?.role==='decide').at(-1);
   if(!m)return '';
-  const part=(name,label)=>{const body=section(m.text,name);return body?'<div class="dpart"><span class="evlabel">'+label+'</span><div class="md">'+markdown(body.slice(0,1400))+'</div></div>':'';};
-  const chosen=section(m.text,'chosen approach')||summary(m.text,160);
+  const part=(name,label)=>{const body=messageSection(m,name);return body?'<div class="dpart"><span class="evlabel">'+label+'</span><div class="md">'+markdown(body.slice(0,1400))+'</div></div>':'';};
+  const chosen=messageSection(m,'chosen approach')||(m.control?.summary||summary(m.text,160));
   return '<details class="decisionrec" data-decision-rec><summary><span class="evlabel">Decision</span><span class="dchosen">'+esc(summary(chosen,150))+'</span></summary>'+
     part('remaining uncertainty','Remaining uncertainty')+part('next action','Next action')+part('acceptance checks?','Acceptance checks')+
     '<button type="button" class="linkbtn" data-goto="'+m.id+'">Open full decision</button></details>';
@@ -691,11 +736,11 @@ function briefHTML(chain){
   const stages=routes[chain.mode]?.stages||[];
   const m=chain.messages.filter(x=>x.state==='done'&&(stages[x.step]?.role==='understand'||stages[x.step]?.brief)&&x.step<stages.length-1).at(-1);
   if(!m)return '';
-  const part=(name,label)=>{const body=section(m.text,name);return body&&!/^none\b/i.test(body)?'<div class="dpart"><span class="evlabel">'+label+'</span><div class="md">'+markdown(body.slice(0,1200))+'</div></div>':'';};
-  const goal=section(m.text,'goal');
+  const part=(name,label)=>{const body=messageSection(m,name);return body&&!/^none\b/i.test(body)?'<div class="dpart"><span class="evlabel">'+label+'</span><div class="md">'+markdown(body.slice(0,1200))+'</div></div>':'';};
+  const goal=messageSection(m,'goal');
   const parts=part('constraints','Constraints')+part('assumptions','Assumptions')+part('acceptance checks?','Acceptance checks')+part('blockers','Blockers');
   if(!goal&&!parts)return '';
-  return '<details class="decisionrec briefrec" data-brief-rec><summary><span class="evlabel">Brief</span><span class="dchosen">'+esc(summary(goal||m.text,150))+'</span></summary>'+parts+
+  return '<details class="decisionrec briefrec" data-brief-rec><summary><span class="evlabel">Brief</span><span class="dchosen">'+esc(summary(goal||m.control?.summary||m.text,150))+'</span></summary>'+parts+
     '<button type="button" class="linkbtn" data-goto="'+m.id+'">Open full brief</button></details>';
 }
 // Next tasks the builder or reviewer suggested under "## Follow-ups", offered once a task is done.
@@ -703,6 +748,7 @@ function followUps(chain){
   const stages=routes[chain.mode]?.stages||[];
   const items=[];
   for(const m of chain.messages.filter(x=>x.state==='done'&&['result','review'].includes(stages[x.step]?.deliverable)).reverse()){
+    if(m.control){if(m.control.followUps.length){items.push(...m.control.followUps);break;}continue;}
     const body=section(m.text,'follow-?ups?|suggested next (steps|tasks)');
     if(!body)continue;
     for(const l of body.split('\n')){
@@ -718,7 +764,7 @@ function verdictHTML(chain){
   if(!stages.some(s=>s.role==='verify'))return '';
   const check=chain.messages.filter(m=>m.state==='done'&&stages[m.step]?.role==='verify').at(-1);
   if(!check)return '<span class="ev dim">Review not performed</span>';
-  const v=verdict(check.text);
+  const v=messageVerdict(check);
   return '<span class="ev '+(v==='pass'?'good':v==='changes'?'bad':'dim')+'">'+esc(agentName(check.author)+' review: '+({pass:'Pass',changes:'Changes needed',unverified:'Could not verify'}[v]||'No verdict'))+'</span>';
 }
 // Restore points (undo and the change view) for one durable task.
@@ -968,7 +1014,7 @@ function taskCard(){
   // which opens over the conversation (see openSheet), so it never takes height from the messages.
   const card=$('#taskcard'),details=$('#taskdetails'),list=chains(),chain=list.find(c=>state?.active&&c.ids.has(state.active.id))||list.at(-1);
   if(id&&!chain&&(state?.sides||[]).some(s=>s.session===id)){card.hidden=false;card.innerHTML='<span class="pill running">Side question running</span><button class="button" data-open-details>Details</button>';if(!details.querySelector('#sideActivity'))details.innerHTML='<h3>Side-question activity</h3>';sideActivity();return;}
-  if(!id||!chain){card.hidden=true;card.innerHTML='';card.dataset.key='';details.innerHTML='';if(sheetView()==='details')closeSheet({restore:false});return;}
+  if(!id||!chain){card.hidden=!agentContext();card.innerHTML=agentContext()?'<span>Codex context saved</span><button type="button" class="button" data-open-details>Details</button>':'';card.dataset.key='';details.innerHTML=agentContextHTML(agentContext());if(!agentContext()&&sheetView()==='details')closeSheet({restore:false});return;}
   const stages=stageStatus(chain),t=chain.latest;
   const running=state?.active&&chain.ids.has(state.active.id);
   const queued=t.state==='queued';
@@ -977,7 +1023,7 @@ function taskCard(){
   const position=queued?state?.waiting?.find(w=>w.id===t.id)?.position:null;
   const permission=permissionSummary(chain);
   const label=permission||(running?(state.active.stopping?'Stopping':'Running'):recovery?.title||stateLabels[t.state]||t.state);
-  const options=chain.mode==='explore'&&t.state==='done'?parseOptions(chain.messages.find(m=>m.stage==='Options'&&m.state==='done')?.text):[];
+  const options=chain.mode==='explore'&&t.state==='done'?((m)=>m?.control?.options||parseOptions(m?.text))(chain.messages.find(m=>m.stage==='Options'&&m.state==='done')):[];
   const point=!running&&!queued?recoveryPoint(chain):null;
   const ev=verificationEvidence(chain);
   const tone=running?'running':queued?'queued':t.state==='asking'?'asking':['paused','waiting_limit'].includes(t.state)?'paused':t.state==='blocked'?'blocked':failedStates.includes(t.state)?'failed':t.state==='done'?(chain.mode==='explore'?'choose':'done'):'idle';
@@ -985,7 +1031,8 @@ function taskCard(){
   const next=t.state==='done'&&!running?followUps(chain):[];
   const key=JSON.stringify([chain.root,list.length,list.map(c=>c.latest.state),label,stages.map(s=>[s.status,s.attempts,s.agent]),position,options,point&&[point.step,point.message?.detail],ev.files.length,ev.checks,next,JSON.stringify(snapFor(chain)),t.note,state?.active?.phase,state?.active?.stepStarted,state?.active?.pausing,line,chain.messages.length,Object.values(state?.agents||{}),JSON.stringify(state?.providerLimits||{}),t.claudeModel,t.codexModel,state?.settings?.claudeModel,state?.settings?.codexModel,state?.settings?.autoResume,JSON.stringify([t.wait,t.waitStatus]),JSON.stringify(state?.active?.lanes||null),JSON.stringify(pairRecords),permissionsHTML(),health.h,health.runs.map(r=>[r.state,r.model.name,r.model.source,r.finished]),health.children.map(c=>[c.id,c.state,c.model,c.label]),Math.floor((Date.now()+skew)/30000),openRequest()?.request]);
   card.hidden=false;
-  if(card.dataset.key===key)return;card.dataset.key=key;
+  const contextKey=JSON.stringify(agentContext());
+  if(card.dataset.key===key&&card.dataset.contextKey===contextKey)return;card.dataset.key=key;card.dataset.contextKey=contextKey;
   const wasOpen=details.querySelector('[data-decision-rec]')?.open,briefOpen=details.querySelector('[data-brief-rec]')?.open,healthOpen=details.querySelector('[data-health]')?.open;
   // A model typed into Retry with model survives the card's periodic redraw.
   const typedModel=details.querySelector('#retryModel'),keptModel=typedModel?.dataset.typed?typedModel.value:null,modelFocused=document.activeElement===typedModel;
@@ -1014,7 +1061,7 @@ function taskCard(){
     '<button type="button" class="button danger" data-stop'+(state.active.stopping?' disabled':'')+'>'+(state.active.stopping?'Stopping…':'Stop')+'</button>';
   else if(t.state==='asking')actions='<p class="pausenote">'+esc(agentName(point?.stage.agent||lastAuthor(chain))+' asked questions and is waiting. The stage continues once you send your answers.')+'</p>'+(openRequest()?'<button type="button" class="button primary" data-open-questions>Answer questions</button>':'');
   else if(point&&t.state==='waiting_limit'&&!(pairWork&&!isSharedWork(pairWork)))actions='<p class="pausenote">'+esc(waitText(t,point))+' Nothing of '+esc(point.stage.stage)+' ran yet; earlier stages are kept.</p>'+
-    '<div class="recover"><button type="button" class="button'+(t.waitStatus?.ready?' primary':'')+'" data-recover="limit" title="Run '+esc(point.stage.stage)+' if the limit has reset. If it hasn’t, the task keeps waiting.">Resume at '+esc(point.stage.stage)+'</button>'+
+    '<div class="recover">'+wakeButtons(t.wait?.agent)+'<button type="button" class="button'+(t.waitStatus?.ready?' primary':'')+'" data-recover="limit" title="Run '+esc(point.stage.stage)+' if the limit has reset. If it hasn’t, the task keeps waiting.">Resume at '+esc(point.stage.stage)+'</button>'+
     '<button type="button" class="button" data-recover="retry" title="Run it now even though the limit is recorded. Use this if you know your allowance is back.">Retry now</button>'+modelRetryHTML(t,point,'retry')+
     '<button type="button" class="button" data-direct>Add direction</button><button type="button" class="button danger" data-stop-wait>Stop waiting</button></div>';
   else if(point&&t.state==='paused'&&!(pairWork&&!isSharedWork(pairWork)))actions=(t.note?'<p class="limitnote">'+esc(t.note)+'</p>':'')+'<p class="pausenote">Paused before '+esc(point.stage.stage)+'. Add direction if you want to change course, then resume.</p><div class="recover"><button type="button" class="button primary" data-recover="resume">Resume at '+esc(point.stage.stage)+'</button>'+modelRetryHTML(t,point,'resume')+'<button type="button" class="button" data-direct>Add direction</button></div>';
@@ -1027,7 +1074,7 @@ function taskCard(){
     const others=ids.filter(a=>a!==point.stage.agent);
     const limited=point.message?.author||point.stage.agent,lim=state?.providerLimits?.[limited];
     const limitHTML=lim?'<div class="limitbox"><p class="limitnote"><b>'+esc(agentName(limited)+(lim.model?' ('+lim.model+')':'')+' reached a usage limit.')+'</b> '+esc(limitLabel(lim,Date.now()+skew))+(lim.resetAt?' · reset expected '+esc(new Date(lim.resetAt).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'})):'')+'. A reset is only confirmed when the next run succeeds.</p>'+
-      '<div class="limitopts"><span class="muted small">You can wait and retry after the reset, retry on another model below (Settings only change new tasks)'+(continuedSession()?'':', hand this step to another agent below (it keeps the goal, the work so far and your follow-ups)')+', or</span>'+
+      '<div class="limitopts">'+wakeButtons(limited)+'<span class="muted small">You can wait and retry after the reset, retry on another model below (Settings only change new tasks)'+(continuedSession()?'':', hand this step to another agent below (it keeps the goal, the work so far and your follow-ups)')+', or</span>'+
       (lim.resetAt?(lim.alert?'<span class="ev good">'+(lim.alerted?'Reset alert sent':'Phone alert set for the reset')+'</span>'+(lim.alerted?'':'<button type="button" class="linkbtn" data-limit-alert="'+limited+'" data-off>Cancel alert</button>'):'<button type="button" class="button" data-limit-alert="'+limited+'">Alert me at reset</button>'):'<span class="muted small">(no reset time was reported, so Relay can’t alert you at the reset)</span>')+'</div></div>':'';
     const lanesStage=!!point.stage.parallel||point.stage.agent==='relay';
     const why=t.state==='blocked'&&chain.mode==='pair'?(point.message?.detail?splitDetail(point.message.detail)[0]:'Build together stopped.')+' Read the saved stage output. Files have been left as they are.':t.state==='blocked'?'Verification still asks for changes after a repair round. All work is kept; retry the repair, hand it to another agent, or add direction.':point.stage.stage+' '+(stateLabels[t.state]||t.state).toLowerCase()+(point.message?.detail?': '+splitDetail(point.message.detail)[0]:'.');
@@ -1044,6 +1091,7 @@ function taskCard(){
   rememberSideLogs();
   details.innerHTML='<div class="tchead"><span class="pill '+tone+'">'+esc(tone==='choose'?'Choose a direction':label)+'</span><strong>'+esc(routes[chain.mode]?.label||chain.mode)+'</strong><span class="muted">'+esc(accessLabels[chain.access]||'')+'</span>'+taskModelsHTML(chain)+meta+'</div>'+
     '<p class="goal full">'+esc(chain.text)+'</p>'+permissionsHTML()+healthHTML(health,healthOpen)+(line?'<p class="tsummary">'+esc(line)+'</p>':'')+(t.note&&t.state!=='paused'?'<p class="limitnote">'+esc(t.note)+'</p>':'')+'<ol class="strip">'+strip+'</ol>'+(running?'<div class="activityslot" data-activity="task"></div>':'')+briefHTML(chain)+decisionHTML(chain)+(actions?'<div class="tcactions">'+actions+'</div>':'')+verify+pairHTML(chain,running)+changesRow(chain,running);
+  details.insertAdjacentHTML('beforeend',agentContextHTML(agentContext()));
   if(wasOpen)details.querySelector('[data-decision-rec]')?.setAttribute('open','');
   if(briefOpen)details.querySelector('[data-brief-rec]')?.setAttribute('open','');
   const retryModel=details.querySelector('#retryModel');
@@ -1328,7 +1376,37 @@ for(const {scroll,jump} of [timeline,...Object.values(panes)]){
   scroll.addEventListener('scroll',()=>{if(scroll.scrollTop<90)jump.hidden=true;},{passive:true});
   jump.onclick=()=>{scroll.scrollTo({top:0,behavior:reduced.matches?'auto':'smooth'});jump.hidden=true;};
 }
+const historyButtons=[];
+for(const pane of [timeline,...Object.values(panes)]){
+  const button=document.createElement('button');button.type='button';button.className='button history-older';button.hidden=true;button.textContent='Load older messages';
+  pane.list.after(button);historyButtons.push(button);button.onclick=()=>loadOlder();
+  pane.scroll.addEventListener('scroll',()=>{
+    if(pane.scroll.scrollTop>90&&pane.scroll.scrollTop+pane.scroll.clientHeight>=pane.scroll.scrollHeight-120)loadOlder();
+  },{passive:true});
+}
+function updateHistoryButtons(){for(const b of historyButtons){b.hidden=!historyMore||historyOwner!==id;b.disabled=historyLoading;b.textContent=historyLoading?'Loading older messages…':'Load older messages';}}
+async function loadOlder(){
+  if(historyLoading||!historyMore||historyOwner!==id)return;
+  const wanted=id,version=sessionVersion,before=historyBefore;
+  historyLoading=true;if(historyError){alertMsg();historyError=false;}updateHistoryButtons();
+  try{const data=await api('session?id='+encodeURIComponent(wanted)+'&before='+before);
+    if(id!==wanted||version!==sessionVersion)return;
+    const anchor=readingAnchor();records=mergeMessages(data.messages,records);historyBefore=data.before;historyMore=data.hasOlder;
+    thread();restoreAnchor(anchor);
+  }catch(error){if(id===wanted&&version===sessionVersion){historyError=true;alertMsg('Could not load older messages. '+error.message);}}
+  finally{historyLoading=false;updateHistoryButtons();}
+}
+async function loadMessage(mid,show=true){
+  const wanted=id,version=sessionVersion;
+  if(!wanted)return;
+  try{const data=await api('session?id='+encodeURIComponent(wanted)+'&paged=1&through='+mid);
+    if(id!==wanted||version!==sessionVersion)return;
+    records=mergeMessages(data.messages,records);thread();if(show&&rendered.has(mid))reveal(mid);return records.find(m=>m.id===mid);
+  }catch(error){alertMsg(error.message);}
+}
 function clearTranscript(){
+  agentThreads=null;contextOwner='';
+  controlRecords=[];historyBefore=null;historyMore=false;historyOwner='';updateHistoryButtons();
   for(const pane of [timeline,...Object.values(panes)])pane.list.replaceChildren();
   rendered.clear();
 }
@@ -1513,7 +1591,7 @@ function thread(){
     if(following.has(pane)){if(changed.has(pane)||followNext)pane.scroll.scrollTop=0;pane.jump.hidden=true;}
     else if(changed.has(pane))pane.jump.hidden=false;
   }
-  followNext=false;
+  followNext=false;updateHistoryButtons();
 }
 $('#messages').addEventListener('toggle',e=>{const d=e.target.closest?.('[data-brief]');if(d)opened.set(Number(d.dataset.brief),d.open);},true);
 $('#messages').addEventListener('click',async e=>{
@@ -1608,7 +1686,7 @@ $('#taskdetails').addEventListener('toggle',e=>{if(e.target.classList?.contains(
 let activityScroll=0;
 $('#taskdetails').addEventListener('scroll',e=>{if(e.target.matches?.('.activitylog ol'))activityScroll=e.target.scrollTop;},true);
 function reveal(messageId){
-  const entry=rendered.get(messageId);if(!entry)return;
+  const entry=rendered.get(messageId);if(!entry){loadMessage(messageId);return;}
   const d=entry.el.querySelector('details.brief');if(d){d.open=true;opened.set(messageId,true);}
   entry.el.scrollIntoView({block:'start',behavior:reduced.matches?'auto':'smooth'});
   entry.el.classList.remove('flash');void entry.el.offsetWidth;entry.el.classList.add('flash');
@@ -1714,7 +1792,7 @@ function deliverables(){
       items.map(m=>{
         const kind=stages[m.step].deliverable;
         const reviewer=m.author==='claude'?'codex':'claude';
-        return '<div class="ditem" style="--agent:'+agentColor(m.author)+'"><div class="dhead">'+dot(m.author)+'<b>'+esc(kindLabels[kind])+'</b><span>'+esc(agentName(m.author)+' · '+m.stage)+'</span></div><p>'+esc(summary(m.text,120))+'</p>'+
+        return '<div class="ditem" style="--agent:'+agentColor(m.author)+'"><div class="dhead">'+dot(m.author)+'<b>'+esc(kindLabels[kind])+'</b><span>'+esc(agentName(m.author)+' · '+m.stage)+'</span></div><p>'+esc(summary(m.control?.summary||m.text,120))+'</p>'+
           '<div class="dactions"><button type="button" class="linkbtn" data-goto="'+m.id+'">Open</button>'+(kind!=='review'?'<button type="button" class="linkbtn" data-review="'+m.id+'" data-reviewer="'+reviewer+'" title="Ask '+esc(agentName(reviewer))+' for a read-only review">Review with '+esc(agentName(reviewer))+'</button>':'')+'</div></div>';
       }).join('')+
       (ev.files.length?'<details class="dfiles"><summary>'+ev.files.length+' changed file'+(ev.files.length>1?'s':'')+' <em>recorded</em></summary><ul>'+ev.files.map(f=>'<li>'+fileButton(f)+'</li>').join('')+'</ul></details>':'')+
@@ -1725,7 +1803,9 @@ function deliverables(){
 $('#deliverables').addEventListener('click',async e=>{
   const goto=e.target.closest('[data-goto]');if(goto){reveal(Number(goto.dataset.goto));if(matchMedia('(max-width:1100px)').matches)openSide(false);return;}
   const rev=e.target.closest('[data-review]');if(!rev)return;
-  const m=records.find(r=>r.id===Number(rev.dataset.review));if(!m)return;
+  const wanted=id,version=sessionVersion;rev.disabled=true;
+  const m=records.find(r=>r.id===Number(rev.dataset.review))||await loadMessage(Number(rev.dataset.review),false);
+  if(!m||id!==wanted||version!==sessionVersion){rev.disabled=false;return;}
   const stages=routes[m.mode].stages,kind=kindLabels[stages[m.step].deliverable];
   const text='Review the '+kind.toLowerCase()+' from '+agentName(m.author)+' ('+m.stage+', message #'+m.id+'). Report problems, risks and concrete changes, ordered by importance. Keep disagreements explicit and say what you verified in the project files.\n\n--- '+kind+' under review ---\n'+m.text.slice(0,16000);
   rev.disabled=true;
@@ -2145,7 +2225,7 @@ function sceneState(){
   const pickRow=featured(running,{pick:studioPick});
   if(studioPick!=null&&pickRow?.id!==studioPick)studioPick=null;// the picked task finished
   const shared={projectId:state.project.id,agents:state.agents,limits:state.providerLimits||{},models:{codex:state.settings?.codexModel||'',claude:state.settings?.claudeModel||''},waiting:state.waiting||[],skew,
-    running,busy:agentLoad(running)};
+    running,busy:agentLoad(running),wakeRetry:ids.filter(a=>wakeTask(a)),agentContext:agentContext()};
   const other=studioPick!=null&&studioPick!==own?.id?pickRow:null;
   const fallback=!own&&!other?running.find(r=>r.id===state.active?.id)||null:null;
   const chain=chains().find(c=>active&&c.ids.has(active.id))||chains().at(-1),latest=chain?.latest;
@@ -2156,7 +2236,7 @@ function sceneState(){
   const show=other||fallback||(!own&&!needs?featured(running):null);
   if(show){
     const stagesShown=stagesFor(show);
-    setScene({...shared,featured:show.id,active:{...show,phase:show.phase||stagesShown[show.step]?.stage},stages:stagesShown,latest:null,lastAgent:show.agent,activity:{},attention:null});
+    setScene({...shared,agentContext:show.session===id?shared.agentContext:null,featured:show.id,active:{...show,phase:show.phase||stagesShown[show.step]?.stage},stages:stagesShown,latest:null,lastAgent:show.agent,activity:{},attention:null});
     return;
   }
   const activity=Object.fromEntries(ids.map(agent=>{
@@ -2216,20 +2296,24 @@ $('#days').onchange=e=>{days=Number(e.target.value);lastStats=0;refresh();};
 async function loadSession(wanted){
   if(!legacy){
     const since=wanted===syncedId?syncedSince:0;
-    try{return await api('session?id='+encodeURIComponent(wanted)+(since?'&since='+since:''));}
+    try{return await api('session?id='+encodeURIComponent(wanted)+'&paged=1'+(since?'&since='+since+'&from='+(records[0]?.id||0):''));}
     catch(e){if(e.status!==404||!/Page not found/.test(e.message))throw e;legacy=true;}
   }
   return {messages:await api('messages?id='+encodeURIComponent(wanted)),tasks:[]};
 }
+// A call made while a refresh is in flight waits for the follow-up refresh, which starts after the call,
+// so `await refresh()` after a save always sees the saved state. Resolves true once the state loaded,
+// false when it couldn't be (callers that must show fresh state check this).
+let refreshWaiters=[];
 async function refresh(){
-  if(syncing){again=true;return;}syncing=true;
+  if(syncing){again=true;return new Promise(done=>refreshWaiters.push(done));}syncing=true;
   try{
     const version=sessionVersion,first=!state,wasActive=!!state?.active;
     const next=await api('state');
     // A new Relay instance (after a restart) serves a new interface: reload to use it.
     // While a message is being sent, the new boot is left unhandled, so the first poll after the send
     // settles (success or failure) reloads. Drafts, quote cards and inline replies are already in storage.
-    if(boot&&next.boot&&next.boot!==boot){if(!pending){saveDraft();location.reload();return;}}
+    if(boot&&next.boot&&next.boot!==boot){if(!pending){saveDraft();location.reload();return false;}}
     else if(next.boot)boot=next.boot;
     if(next.now)skew=next.now-Date.now();
     state=next;
@@ -2255,37 +2339,47 @@ async function refresh(){
         if(error.status!==404)throw error;
         if(version===sessionVersion&&wanted===id&&!pending){leaveRemovedSession();toast('This session is no longer available. Your draft is in a new session.');}
       }
-      if(data&&wanted===id){
+      if(data&&wanted===id&&version===sessionVersion){
+        agentThreads=data.agentThreads||data.session?.agentThreads||null;contextOwner=wanted;
         if(data.archived&&!selectedSession&&!archivesLoaded)await loadArchives();
-        if(wanted!==id)return;
+        if(wanted!==id)return true;
         selectedSession={...(state.sessions.find(s=>s.id===wanted)||archivedSessions.find(s=>s.id===wanted)||selectedSession||{id:wanted}),...(data.session||{}),...(Object.hasOwn(data,'archived')?{archived:data.archived}:{}),...(Object.hasOwn(data,'claude')?{claude:data.claude}:{})};
         if(data.partial&&syncedId===wanted){
           // Merge changed messages into the transcript by id.
           const byId=new Map(records.map(m=>[m.id,m]));
-          for(const m of data.messages)byId.set(m.id,m);
+          for(const m of data.messages)if(byId.has(m.id)||!historyBefore||m.id>=historyBefore)byId.set(m.id,m);
           records=[...byId.values()].sort((a,b)=>a.id-b.id);
         }else records=data.messages;
+        if(!data.partial){controlRecords=data.controls||[];historyBefore=data.history?.before;historyMore=!!data.history?.hasOlder;historyOwner=wanted;}
+        else controlRecords=mergeMessages(controlRecords,data.controls||[]);
         if(Object.hasOwn(data,'team'))sessionTeam=data.team;
         tasks=data.tasks;snaps=data.snapshots||[];questionReqs=data.questions||[];childRecords=data.children||[];pairRecords=data.pairWork||[];permissionRecords=data.permissions||[];
         syncedId=data.now?wanted:'';syncedSince=data.now?Math.max(1,data.now-3000):0;
       }
     }
+    const anchor=followNext?null:readingAnchor();
     render();
+    if(anchor)restoreAnchor(anchor);
     if(page==='sessions'&&showArchived)loadArchives();
     if(first&&!id&&store.get(teamDraftKey())===null)openTeamSetup();
-    if(revealAfter&&rendered.has(revealAfter)){const target=revealAfter;revealAfter=null;requestAnimationFrame(()=>reveal(target));}
+    if(revealAfter){const target=revealAfter;revealAfter=null;requestAnimationFrame(()=>reveal(target));}
     // Usage reloads every 10 seconds while a task runs, when one finishes, and every 30 seconds otherwise.
     if(!lastStats||(wasActive&&!state.active)||Date.now()-lastStats>(state.active?10000:30000)){
       const period=days;const rows=await api('analytics?days='+period);
       if(period===days){latestRows=rows;showStats();lastStats=Date.now();}
     }
     if($('#alert').dataset.offline){alertMsg();delete $('#alert').dataset.offline;}
+    return true;
   }catch(e){
-    if(!state&&projectId&&e.status===404){alertMsg('Project not found. Choose a valid project URL.');return;}
-    if(restarting&&Date.now()-restarting<30000){$('#online').textContent='Restarting…';return;}
+    if(!state&&projectId&&e.status===404){alertMsg('Project not found. Choose a valid project URL.');return false;}
+    if(restarting&&Date.now()-restarting<30000){$('#online').textContent='Restarting…';return false;}
     $('#online').textContent='Disconnected';alertMsg('Could not reach Relay. '+e.message);$('#alert').dataset.offline='1';
+    return false;
   }
-  finally{syncing=false;if(again){again=false;queueMicrotask(refresh);}}
+  finally{
+    syncing=false;
+    if(again){again=false;const waiting=refreshWaiters.splice(0);queueMicrotask(()=>refresh().then(ok=>waiting.forEach(done=>done(ok))));}
+  }
 }
 // Send one message from the composer or an inline reply, to the same place the composer would:
 // the open task as a follow-up, or a new task. Quotes go first, as Markdown block quotes with their source.
@@ -2498,6 +2592,7 @@ function settings(){
   if(!state)return;
   $('#preferror').textContent='';
   $('#codexModel').value=state.settings.codexModel??'';
+  $('#codexThreadResume').checked=state.settings.codexThreadResume===true;
   $('#claudeModel').value=state.settings.claudeModel??'';
   $('#askQuestions').checked=state.settings.askQuestions===true;
   $('#discussionRounds').value=String(state.settings.discussionRounds??2);
@@ -2576,7 +2671,11 @@ $('#prefs').onsubmit=async e=>{
   const limits={action:$('#limAction').value};
   for(const k of limitFields){const v=$('#lim'+k).value;limits[k[0].toLowerCase()+k.slice(1)]=v===''?null:Number(v);}
   store.set('relay.chime',$('#chime').checked?'1':null);if($('#chime').checked)unlockAudio();
-  try{await api('settings',{rates,codexModel:$('#codexModel').value,claudeModel:$('#claudeModel').value,askQuestions:$('#askQuestions').checked,discussionRounds:Number($('#discussionRounds').value),concurrency:Number($('#concurrency').value),autoResume:$('#autoResume').checked,limits,alerts:alertForm(),idleMinutes:$('#idleMinutes').value===''?null:Number($('#idleMinutes').value),commandMinutes:$('#commandMinutes').value===''?null:Number($('#commandMinutes').value)});$('#settings').close();await refresh();}catch(e){$('#preferror').textContent=e.message;}
+  try{await api('settings',{rates,codexModel:$('#codexModel').value,codexThreadResume:$('#codexThreadResume').checked,claudeModel:$('#claudeModel').value,askQuestions:$('#askQuestions').checked,discussionRounds:Number($('#discussionRounds').value),concurrency:Number($('#concurrency').value),autoResume:$('#autoResume').checked,limits,alerts:alertForm(),idleMinutes:$('#idleMinutes').value===''?null:Number($('#idleMinutes').value),commandMinutes:$('#commandMinutes').value===''?null:Number($('#commandMinutes').value)});
+    // Close only once the saved settings have loaded: closing with stale ones means reopening shows old values,
+    // and saving again would undo this change. The form still holds the chosen values, so saving again is safe.
+    if(!await refresh()){$('#preferror').textContent='Settings saved, but Relay couldn’t reload them. Save again or close once Relay is reachable.';return;}
+    $('#settings').close();}catch(e){$('#preferror').textContent=e.message;}
 };
 /* ---------- Search, saved prompts and export ---------- */
 const search=createSearch({input:$('#searchInput'),box:$('#searchResults'),api,currentProject:()=>projectId,onOpen:r=>{

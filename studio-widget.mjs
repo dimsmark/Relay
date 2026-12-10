@@ -23,7 +23,7 @@ if(process.argv.includes('--background')) {
   const page=assets.get('/studio-widget.html');
   const template=page.data.toString().replace('__STUDIO_INSTANCE__',instance);
   page.data=Buffer.from(template.replace('__STUDIO_LAN__',''));
-  const allowed=new Set(['studio-widget.html','studio-sprites.js','studio-widget.js','studio-widget.css','style.css','studio.js','studio3d.js','studio-life.js','studio-hud.js','studio-limits.js','studio-room.js','studio-rest-room.js','studio-lounge.js','studio-ambient.js','studio-wings.js','studio-audio.js','studio-controls.js','studio-helpers.js','studio.png','three.module.js','three.core.js','routes.js','studio-running.js','studio-project.js','icon.svg'].map(x=>'/'+x));
+  const allowed=new Set(['studio-widget.html','studio-sprites.js','studio-widget.js','studio-widget.css','style.css','studio.js','studio3d.js','studio-life.js','studio-hud.js','studio-limits.js','agent-context.js','markdown.js','studio-room.js','studio-rest-room.js','studio-lounge.js','studio-ambient.js','studio-wings.js','studio-audio.js','studio-controls.js','studio-helpers.js','studio.png','three.module.js','three.core.js','routes.js','studio-running.js','studio-project.js','icon.svg'].map(x=>'/'+x));
   const ids=['codex','claude'];
   allowed.add('/studio-widget-restart.js');
   let cached=null, checked=0, pending=null;

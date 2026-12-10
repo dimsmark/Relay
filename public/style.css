@@ -997,3 +997,8 @@ body.navcollapsed .navtoggle .ico{transform:rotate(180deg)}
 .desktop-confirm{max-width:min(600px,90vw)}
 .desktop-confirm pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#181720;border-radius:6px}
 .desktop-launch{margin:6px 6px 0 0}
+
+/* History stays at the older end of the newest-first transcript. */
+.history-older{display:block;margin:16px auto;max-width:100%}.history-older[hidden]{display:none}
+.agent-context{margin-top:12px;padding:12px;border:1px solid var(--edge);border-radius:8px;overflow-wrap:anywhere}.agent-context p{margin:6px 0}.agent-context>span{display:block;margin-top:6px}.agent-context button{max-width:100%;white-space:normal}.studio-offline .agent-context{margin:8px 0;text-align:left}
+.wake-controls{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px;border-top:1px solid var(--edge)}.wake-controls [data-wake]{font-size:.75rem;padding:5px 9px}

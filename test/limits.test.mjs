@@ -245,3 +245,47 @@ test('a transient 429 or retry failure is not a usage limit; real limit notices 
     assert.ok(providerLimit({type:'error',message}),message);
   assert.ok(providerLimit({type:'error',error:{code:'usage_limit_reached',message:'x'}}));
 });
+
+
+test('manual wake leaves every other waiting session parked even with automatic resumes enabled',async t=>{
+  const f=fixture(t),detectedAt=Date.now(),reset=detectedAt+hour;
+  const first=f.add();await f.runNext(claudeLimit(reset));
+  const second=f.add({projectId:f.db.defaultProject.id});await f.runNext(claudeLimit(reset));
+  f.db.setProviderLimit('claude',{detectedAt,resetAt:reset,model:null});
+  f.db.wakeAgent(f.project.id,'claude',detectedAt);
+  assert.equal(f.db.waiting(f.project.id).length,0);
+  assert.equal(waitStatus(f.db.task(first.task).wait,f.db.providerLimits()).confirmed,false);
+  assert.equal(resumeAfterResets(f.db,{auto:true,now:reset+1}),0);
+  f.db.setProviderLimit('claude',null); // A later successful run must not start the other sessions either.
+  assert.equal(resumeAfterResets(f.db,{auto:true,now:reset+1}),0);
+  assert.equal(f.reopen().task(second.task).wait.manualHold,true);
+});
+
+test('wake and retry queues only the selected task and rejects stale or foreign requests atomically',async t=>{
+  const f=fixture(t),detectedAt=Date.now(),reset=detectedAt+hour;
+  const first=f.add();await f.runNext(claudeLimit(reset));
+  const second=f.add({projectId:f.db.defaultProject.id});await f.runNext(claudeLimit(reset));
+  const lim={detectedAt,resetAt:reset,model:'example'};f.db.setProviderLimit('claude',lim);
+  assert.throws(()=>f.db.wakeAgent(f.project.id,'claude',detectedAt-1,first.task),/changed/);
+  assert.throws(()=>f.db.wakeAgent('other-project','claude',detectedAt,first.task),/not found/);
+  assert.deepEqual(f.db.providerLimits().claude,lim);
+  const result=f.db.wakeAgent(f.project.id,'claude',detectedAt,first.task);
+  assert.equal(f.db.task(result.task).parent,first.task);
+  assert.equal(result.step,1,'keeps the completed plan');
+  assert.equal(f.db.waiting(f.project.id).length,1);
+  assert.equal(f.db.task(second.task).wait.manualHold,true);
+  assert.throws(()=>f.db.wakeAgent(f.project.id,'claude',detectedAt,first.task));
+  assert.equal(f.db.waiting(f.project.id).length,1,'double click cannot duplicate work');
+});
+
+
+test('a fresh provider rejection after a manual wake restores the hold; a successful retry confirms it',async t=>{
+  const f=fixture(t),detectedAt=Date.now(),lim={detectedAt,resetAt:detectedAt+hour,model:null};
+  f.db.setProviderLimit('claude',lim);f.db.wakeAgent(f.project.id,'claude',detectedAt);
+  f.add({mode:'claude'});const job=f.db.claimNext();
+  const status=await runTask(f.db,{...job,ctrl:new AbortController()},{claude:async()=>{throw Object.assign(new Error('Usage limit reached'),{providerLimit:{detectedAt:Date.now()+1,resetAt:Date.now()+hour}});}});
+  f.db.finishTask(job.id,status);
+  assert.equal(status,'error');assert.equal(f.db.providerLimits().claude.manualWakeAt,undefined);
+  f.db.wakeAgent(f.project.id,'claude',f.db.providerLimits().claude.detectedAt,job.id);
+  await f.runNext(()=>null);assert.equal(f.db.providerLimits().claude,undefined);
+});

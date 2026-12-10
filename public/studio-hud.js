@@ -1,6 +1,7 @@
 // Crisp, keyboard-accessible controls shared by the 3D room and its flat fallback.
 import {restReason,limitLabel,limitCovers} from './studio-limits.js';
 import {stageName} from './studio-running.js';
+import {agentContextHTML} from './agent-context.js';
 
 const elapsedText = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 // onFeature(taskId): show this running task in the room. onOpenTask(row): open it (Relay only; the
@@ -62,11 +63,12 @@ export function createStudioHUD(host, {people, onPick, onStage, onQueue, onAtten
     tag.onclick = () => pick(id);
   }
   function pick(id) {
+    delete info.dataset.contextSession;
     const limit=input.limits?.[id];
     if (limit && input.active?.agent!==id && input.agents?.[id]!==false) {
       info.replaceChildren();info.hidden=false;
       const heading=document.createElement('strong');heading.textContent=people[id].name+' · '+limitLabel(limit,Date.now()+(input.skew||0));
-      const text=document.createElement('p');text.textContent=limit.resetAt?'Reset expected '+new Date(limit.resetAt).toLocaleString()+'. That is the provider’s estimate; Relay only knows it has reset when a run succeeds. Work waits for you to retry, resume or hand it over.':'The provider did not give Relay an exact reset time. Retry when your allowance is available; a successful run clears this status.';
+      const text=document.createElement('p');text.textContent=limit.manualWakeAt?'Allowance marked available by you. Relay will confirm availability when a run succeeds. Other waiting sessions need a manual resume.':limit.resetAt?'Reset expected '+new Date(limit.resetAt).toLocaleString()+'. That is the provider’s estimate; Relay only knows it has reset when a run succeeds. Work waits for you to retry, resume or hand it over.':'The provider did not give Relay an exact reset time. Retry when your allowance is available; a successful run clears this status.';
       const detail=document.createElement('p');detail.textContent=limit.reason||'';
       // A limit on another model than the one Relay launches next does not stop new work.
       if(!limitCovers(limit,input.models?.[id]))detail.textContent=(detail.textContent?detail.textContent+' ':'')+'Relay now launches '+people[id].name+' on '+input.models[id]+', so new work can still run. Tasks started on '+limit.model+' can switch with Retry with model.';
@@ -74,12 +76,13 @@ export function createStudioHUD(host, {people, onPick, onStage, onQueue, onAtten
       const options=[];
       // The embedded widget is view-only and passes no handler, so these appear only in Relay itself.
       if(onLimitAction){
+        if(!limit.manualWakeAt){options.push(make('Wake up',()=>onLimitAction(id,'wake')));if(input.wakeRetry?.includes(id))options.push(make('Wake and retry',()=>onLimitAction(id,'wake-retry')));}
         options.push(make('Hand to another agent',()=>onLimitAction(id,'switch')));
         if(limit.resetAt&&!limit.alerted)options.push(make(limit.alert?'Cancel reset alert':'Alert me at reset',()=>onLimitAction(id,limit.alert?'alert-off':'alert')));
       }
       const activity=make('Open activity',()=>onPick?.(id));
       const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>{info.hidden=true;};
-      info.append(heading,text,detail,...options,activity,close);close.focus();return;
+      info.append(heading,text,detail,...options,activity,close);appendContext(id);close.focus();return;
     }
     if (restReason(input,id) === 'offline') {
       info.replaceChildren(); info.hidden = false;
@@ -87,10 +90,21 @@ export function createStudioHUD(host, {people, onPick, onStage, onQueue, onAtten
       text.textContent = people[id].name + ' is offline. Relay could not find its command. Install its CLI and make sure it is on PATH, then restart Relay.';
       const settings = document.createElement('button'); settings.type = 'button'; settings.textContent = 'Open Settings'; settings.onclick = () => { info.hidden = true; onSettings?.(); };
       const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close'; close.onclick = () => { info.hidden = true; };
-      info.append(text, settings, close); close.focus(); return;
+      info.append(text, settings, close);appendContext(id); close.focus(); return;
+    }
+    if(id==='codex'&&input.agentContext){
+      info.replaceChildren();info.hidden=false;appendContext(id);
+      const activity=document.createElement('button');activity.type='button';activity.textContent='Open activity';activity.onclick=()=>{info.hidden=true;onPick?.(id);};
+      const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>{info.hidden=true;};
+      info.append(activity,close);close.focus();return;
     }
     if (input.attention?.agent === id) { onAttention?.(); return; }
     onPick?.(id);
+  }
+  function appendContext(id){
+    if(id!=='codex'||!input.agentContext)return;
+    info.dataset.contextSession=input.agentContext.session;
+    const holder=document.createElement('div');holder.className='studio-agent-context';holder.innerHTML=agentContextHTML(input.agentContext);info.append(holder);
   }
   const escape = e => { if (e.key === 'Escape') { panel.hidden = info.hidden = runningPanel.hidden = true; board.setAttribute('aria-expanded', 'false'); runningToggle.setAttribute('aria-expanded', 'false'); } };
   function renderRunning() {
@@ -162,6 +176,10 @@ export function createStudioHUD(host, {people, onPick, onStage, onQueue, onAtten
   }
   function update(value) {
     input = value || {}; renderRunning(); tick();
+    if(info.dataset.contextSession){
+      if(info.dataset.contextSession!==input.agentContext?.session){info.hidden=true;delete info.dataset.contextSession;}
+      else{const holder=info.querySelector('.studio-agent-context'),html=agentContextHTML(input.agentContext);if(holder&&holder.innerHTML!==html){const focused=holder.contains(document.activeElement);holder.innerHTML=html;if(focused)holder.querySelector('button')?.focus();}}
+    }
     const stages = input.stages || [], key = JSON.stringify(stages.map(s => [s.stage, s.agent, s.status, s.message?.id, s.when]));
     if (key !== signature) {
       signature = key; panel.replaceChildren();

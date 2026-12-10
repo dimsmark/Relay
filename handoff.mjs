@@ -1,4 +1,6 @@
-import { briefProblems, buildPrompt, route, routes, runAgent, stageAccess, stageInstruction, stageProblems, objections, verdict, timeoutsFrom, childTracking } from './agents.mjs';
+import { createHash } from 'node:crypto';
+import { briefProblems, buildPrompt, route, routes, runAgent, stageAccess, stageInstruction, stageProblems, objections, verdict, timeoutsFrom, childTracking, projectContext, teamLines, codexWindowsSandbox, defaultCodexModel } from './agents.mjs';
+import { configKey, unseen, fileFingerprint, fileChanges, changeBriefing, usageDelta, threadContext, tooLarge, freshReasons, threadLogSize, compactedSince } from './agent-threads.mjs';
 import { absoluteAttachment } from './project-files.mjs';
 import { requestsCodex, assignments } from './public/routes.js';
 import { readQuestions, questionsEnabled, questionsMarkdown, questionsVersion } from './questions.mjs';
@@ -198,6 +200,24 @@ export async function runTask(store, job, adapters=providers) {
       return 'error';
     }
     turns++;
+    // Codex thread resume (Settings, off by default; docs/AGENT-THREADS.md): continue this session's saved Codex
+    // thread when its configuration still matches and it is not too large. Planned before the inbox is read,
+    // because comparing the project files is asynchronous. Side questions and saved Claude sessions stay fresh.
+    let thread=null;
+    if(agent==='codex'&&!job.side&&!store.claudeSession?.(job.session)&&store.agentThread&&store.settings?.()?.codexThreadResume===true){
+      const row=store.agentThread(job.session,'codex');
+      const config=configKey({folder:session.folder,access,model:configured||defaultCodexModel,sandbox:access==='full'?'':codexWindowsSandbox()});
+      const reason=row?.thread?(row.config!==config?'config':tooLarge(row)?'size':null):row?.last_reset||null;
+      const resumed=!!row?.thread&&!reason;
+      const team=store.sessionTeam?.(job.session)??null;
+      const head=createHash('sha1').update(JSON.stringify([projectContext(decisions,notes,profile),teamLines(team,'codex')])).digest('base64');
+      thread={id:resumed?row.thread:null,resumed,reason,config,head,row,base:resumed?row.totals:null,totals:resumed?row.totals:null,
+        turns:(resumed?row.turns:0)+1,lastReset:resumed?row.last_reset:reason,
+        briefing:resumed?changeBriefing(fileChanges(row.files,await fileFingerprint(session.folder).catch(()=>null))):null,headChanged:resumed&&row.head!==head,
+        // Where Codex's session file ended when this turn began: a compaction is looked for only after it.
+        logStart:resumed?await threadLogSize(row.thread).catch(()=>null):0};
+      job.ctrl.signal.throwIfAborted();
+    }
     // Read this turn's inbox and its attachments. Reading attachments is asynchronous, so a follow-up
     // can be edited, withdrawn or added meanwhile: re-read afterwards and rebuild until nothing changed.
     // From that check to claiming the messages below there is no await, so the claim covers exactly
@@ -214,7 +234,11 @@ export async function runTask(store, job, adapters=providers) {
       lineage=fresh;
     }
     const continuation=agent==='claude'?store.claudeSession?.(job.session):null;
-    const history=store.messages(job.session).filter(m=>!continuation||m.id>continuation.cursor);
+    const all=store.messages(job.session);
+    const history=all.filter(m=>!continuation||m.id>continuation.cursor);
+    // A resumed thread is sent only what it has not seen: messages after its last turn, and earlier ones that
+    // were still running when that turn's prompt was built.
+    const fresh=m=>!thread?.resumed||unseen([m],thread.row.cursor,thread.row.open).length>0;
     const instruction=job.turnInstruction??(job.mode==='pair'?pairInstruction(stage,agent):stageInstruction(job.mode,index,stage.agent));
     let note=recoveryNote(store,job,index,access);
     if(job.turnNote)note=[note,job.turnNote].filter(Boolean).join('\n');
@@ -232,7 +256,9 @@ export async function runTask(store, job, adapters=providers) {
     }
     else if (!note && lineage.some(m=>m.step===index&&done(m)))
       note='This stage already ran earlier in this task, and the decision has since changed. '+(edits?'Earlier changes are in place: inspect the current files and adjust them rather than starting over.':'Account for what was done before.');
-    const directions=inbox.filter(m=>!continuation||m.id>continuation.cursor).map(m=>m.text+(m.attachments?.length?'\n  (attached: '+m.attachments.map(a=>a.path).join(', ')+')':''));
+    const direction=m=>m.text+(m.attachments?.length?'\n  (attached: '+m.attachments.map(a=>a.path).join(', ')+')':'');
+    const allDirections=inbox.filter(m=>!continuation||m.id>continuation.cursor).map(direction);
+    const directions=inbox.filter(m=>(!continuation||m.id>continuation.cursor)&&fresh(m)).map(direction);
     const evidence=stage.role==='verify'||job.collaborationTurn ? buildEvidence(stages,lineage) : null;
     // One question round per run of a stage: rounds asked since this stage last completed count against it.
     const lastDone=lineage.filter(m=>m.step===index&&done(m)).at(-1)?.id||0;
@@ -249,7 +275,17 @@ export async function runTask(store, job, adapters=providers) {
     const team=store.sessionTeam?.(job.session)??null;
     const began=lineage.find(m=>m.created)?.created;
     const teamChanged=!!(team&&began&&team.updated>began);
-    const prompt=buildPrompt(agent,history,sequence.length>1,edits,job.mode,instruction,{decisions,notes,profile,note,goal:job.text,directions,evidence,attachments:attached,questions,work:!!continuation,team,teamChanged});
+    const promptOptions={decisions,notes,profile,note,goal:job.text,directions:allDirections,evidence,attachments:attached,questions,work:!!continuation,team,teamChanged};
+    const fullPrompt=buildPrompt(agent,history,sequence.length>1,edits,job.mode,instruction,promptOptions);
+    // The task goal is repeated every resumed turn (core briefing): a compacted thread may have lost it.
+    const prompt=thread?.resumed?buildPrompt(agent,history.filter(fresh),sequence.length>1,edits,job.mode,instruction,{...promptOptions,directions,work:true,
+      goal:job.text,resumed:{headChanged:thread.headChanged,briefing:thread.briefing}}):fullPrompt;
+    if(thread){
+      // Messages still running now finish later with a lower id than this turn's: the thread has not seen them.
+      thread.open=all.filter(m=>m.state==='running'||m.state==='asked').map(m=>m.id).slice(-200);
+      store.relayNote?.(job.session,job.id??null,null,'Note',thread.resumed?'Codex continued its earlier session.'
+        :thread.reason?'Codex started fresh: '+freshReasons[thread.reason]+'.':'Codex started a saved session for this conversation.');
+    }
     const id=store.startAgent(job.session,agent,job.mode,edits,rates,access,stage.stage,job.id??null,index);
     job.message=id;
     // Claim the pending follow-ups this prompt contains, with the versions it contains (receipt: this turn).
@@ -278,15 +314,68 @@ export async function runTask(store, job, adapters=providers) {
         store.saveChild(id,c);
       }
     };
-    const call=text=>adapters[agent]({agent,model,folder:session.folder,prompt:text,edits,access,images,continuation,
+    // After a successful Codex run in a thread: save where the thread is, so the next turn can continue it.
+    // The file fingerprint taken now is what the next turn's changed-files briefing compares against.
+    // A thread that compacted during the run is retired instead (compactThread): the next turn starts fresh.
+    const commitThread=async()=>{
+      if(!thread?.id)return;
+      if(await compactThread(id))return;
+      const files=await fileFingerprint(session.folder).catch(()=>null);
+      const size=await threadContext(thread.id).catch(()=>null);
+      store.saveAgentThread(job.session,'codex',{thread:thread.id,config:thread.config,cursor:id,open:thread.open,head:thread.head,task:job.id??null,
+        files,totals:thread.totals,turns:thread.turns,context_tokens:size?.tokens??null,context_window:size?.window??null,last_reset:thread.lastReset});
+    };
+    // After a failed or stopped run that reached a thread: save the thread ID and its running totals, so Retry
+    // continues it (Reset stays available) and the next turn's usage is measured from what was already
+    // recorded. The cursor, still-running list and file fingerprint stay at the last successful turn, so the
+    // next turn re-sends what this one was given and lists every file changed since, including this turn's.
+    // A thread first started by this run has none of those yet: the next turn re-sends the history it keeps
+    // and asks Codex to re-read files. Never throws: the run's own error is what gets reported.
+    const keepThread=async()=>{
+      if(!thread?.id)return;
+      try{
+        if(await compactThread(null))return;
+        const old=thread.row||null,same=old?.thread===thread.id;
+        const size=await threadContext(thread.id).catch(()=>null);
+        store.saveAgentThread(job.session,'codex',{thread:thread.id,config:thread.config,cursor:old?.cursor??0,open:old?.open??[],
+          head:same?old.head:thread.head,task:old?.task??null,files:same?old.files:null,totals:thread.totals,turns:thread.turns,
+          context_tokens:size?.tokens??(same?old.context_tokens:null)??null,context_window:size?.window??(same?old.context_window:null)??null,last_reset:thread.lastReset});
+      }catch{}
+    };
+    // Codex compacted the thread during this run (docs/AGENT-THREADS.md): its memory of earlier turns is now its
+    // own summary, which Relay cannot inspect. Retire the thread, so the next turn starts fresh with Relay's full
+    // conversation, and say so. cursor: the agent's message when the run succeeded. Returns whether it compacted.
+    const compactThread=async cursor=>{
+      if(!await compactedSince(thread.id,thread.logStart??0).catch(()=>false))return false;
+      thread.compacted=true;
+      store.saveAgentThread(job.session,'codex',{thread:null,config:thread.config,cursor:cursor??thread.row?.cursor??0,head:thread.head,task:job.id??null,
+        turns:0,last_reset:'compacted'});
+      store.relayNote?.(job.session,job.id??null,null,'Note','Codex compacted its session during this turn: it kept your messages but summarised the rest (its replies, tool output, files it read) in a form Relay cannot inspect. As a precaution its next turn starts fresh from Relay\'s saved conversation. Long history is still shortened to fit the prompt, and tool output Relay never saved cannot be restored.');
+      return true;
+    };
+    const run=text=>adapters[agent]({agent,model,folder:session.folder,prompt:text,edits,access,images,continuation,
+      ...(thread?{thread:{id:thread.id},onThread:threadId=>{if(thread.id!==threadId){thread.id=threadId;thread.base=null;thread.logStart=0;}}}:{}),
       onSession:nativeId=>store.claudeStarted(job.session,nativeId),signal:job.ctrl.signal,timeouts:timeoutsFrom(job.settings),
       // Permission requests from this run go to the user (permissions.mjs; server sets job.permissions).
       permissions:job.permissions?{broker:job.permissions,meta:{message:id,task:job.id??null,session:job.session,project:job.projectId??null}}:null,
       onUpdate:(value,phase)=>{partial=value;job.phase=phase;store.progress(id,value,phase);job.onProgress?.();},
-      onUsage:usage=>store.recordUsage(id,usage,rates),
+      // A thread reports running totals; this turn's usage is the difference from the totals when it started.
+      onUsage:usage=>{if(thread)thread.totals=usage;store.recordUsage(id,thread?usageDelta(usage,thread.base):usage,rates);},
       onEvidence:evidence=>store.evidence?.(id,evidence),onChildren,
       // The live log keeps the last 50 entries in memory only; finished messages keep their files and commands.
       onActivity:entry=>{job.lastEvent=Date.now();touch();if(entry){job.activity.push({...entry,text:projectRelative(entry.text,session.folder),message:id});if(job.activity.length>50)job.activity.splice(0,job.activity.length-50);}job.onProgress?.();}});
+    const call=async text=>{
+      try{const out=await run(text);await commitThread();return out;}
+      catch(e){
+        // Retried automatically only when the resume failed before Codex reported a thread or any work (for
+        // example its saved session is gone), and only once. The retry starts a fresh thread with the full prompt.
+        if(!thread?.resumed||!e.beforeWork||e.providerLimit||job.ctrl.signal.aborted){await keepThread();throw e;}
+        Object.assign(thread,{id:null,resumed:false,reason:'resume-failed',lastReset:'resume-failed',base:null,totals:null,turns:1,logStart:0});
+        store.relayNote?.(job.session,job.id??null,null,'Note','Codex started fresh: '+freshReasons['resume-failed']+'. Relay is running this turn again from its saved conversation, shortened to fit the prompt if long; nothing from the failed attempt ran.');
+        try{const out=await run(fullPrompt+text.slice(prompt.length));await commitThread();return out;}
+        catch(retryError){await keepThread();throw retryError;}
+      }
+    };
     let text;
     try {
       text=await call(prompt);
@@ -357,7 +446,10 @@ export async function runTask(store, job, adapters=providers) {
       }
       // The limit records the model that hit it: another model may still be available (Retry with model).
       if (!stopped && e.providerLimit) store.setProviderLimit?.(agent,{...e.providerLimit,model:model||null});
-      store.finish(id,stopped?'stopped':'error',partial,stopped?'Stopped by you.':e.message);
+      // A thread turn that failed after work began is never repeated automatically: it may have changed files.
+      const threadHint=thread?.compacted?' Codex compacted its saved session during this turn, so Retry starts fresh from Relay’s saved conversation, shortened to fit the prompt if long; inspect the files for work already done.'
+        :thread?.id&&!e.beforeWork?' Codex’s saved session may already hold part of this turn: Retry continues it, or Reset agent context starts it fresh.':'';
+      store.finish(id,stopped?'stopped':'error',partial,stopped?'Stopped by you.':e.message+threadHint);
       return stopped?'stopped':'error';
     }
     if(job.collaborationTurn)return 'done';
