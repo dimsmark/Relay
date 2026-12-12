@@ -1,0 +1,141 @@
+// Headless only: no visible windows, desktop input, provider login or real agent tasks.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {spawn} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {openStore} from '../storage.mjs';
+const root=path.resolve(import.meta.dirname,'..');
+const backendApp=process.env.RELAY_CHECK_APP||root;
+const runtimeNode=process.env.RELAY_CHECK_NODE||process.execPath;
+const out=process.env.RELAY_CHECK_OUT||path.join(import.meta.dirname,'evidence','manage-ui');
+const temp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'relay manage browser ')));
+const children=[],errors=[],results=[];let ws;
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn){for(let i=0;i<200;i++){const value=await fn();if(value)return value;await delay(100);}throw Error('Timed out');}
+function launch(file,args,options={}){const p=spawn(file,args,{cwd:root,windowsHide:true,stdio:'pipe',...options});children.push(p);return p;}
+// Never inherit the running desktop app's data folder, port or host channel.
+for(const key of Object.keys(process.env))if(key.startsWith('RELAY_')&&!['RELAY_CHECK_APP','RELAY_CHECK_NODE','RELAY_CHECK_OUT'].includes(key))delete process.env[key];
+try{
+  await fs.mkdir(out,{recursive:true});
+  const first=path.join(temp,'project'),spare=path.join(temp,'spare');
+  await fs.mkdir(first);await fs.mkdir(spare);await fs.writeFile(path.join(first,'keep.txt'),'Project files stay.');
+  const db=openStore(path.join(temp,'data'),first);
+  const main=db.defaultProject.id,other=db.createProject('Spare project',spare).id;
+  db.renameProject(main,'Original project');
+  const seed=(text,archived=false)=>{
+    const task=db.enqueue({requestKey:text,projectId:main,text,mode:'codex',access:'read',settings:{}});
+    db.claimNext();db.finishTask(task.task,'done');
+    if(archived)db.archiveSession(main,task.session,true);
+    return task.session;
+  };
+  const recent=seed('Recent conversation'),archived=seed('Archived conversation',true);db.close();
+  const host=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',runtimeNode,'--app-root',backendApp,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project')],{env:process.env});
+  let log='',hostError='';host.stdout.on('data',b=>log+=b);host.stderr.on('data',b=>hostError+=b);
+  const backend=await until(()=>{if(host.exitCode!==null)throw Error(hostError);for(const line of log.split('\n')){try{const event=JSON.parse(line);if(event.event==='ready')return event.backend;}catch{}}});
+  const chromeDir=path.join(temp,'chrome');
+  const chrome=launch(process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',['--headless=new','--remote-debugging-port=0','--user-data-dir='+chromeDir,'--no-first-run','about:blank']);
+  const port=await until(async()=>{if(chrome.exitCode!==null)throw Error('Chrome exited');return fs.readFile(path.join(chromeDir,'DevToolsActivePort'),'utf8').then(v=>Number(v.split('\n')[0])).catch(()=>null);});
+  const target=await(await fetch('http://127.0.0.1:'+port+'/json/new?about:blank',{method:'PUT'})).json();
+  ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
+  let seq=0;const pending=new Map();
+  ws.onmessage=e=>{const d=JSON.parse(e.data);if(d.id){const p=pending.get(d.id);if(p){clearTimeout(p.timer);pending.delete(d.id);d.error?p.reject(Error(JSON.stringify(d.error))):p.resolve(d.result);}}if(d.method==='Runtime.exceptionThrown')errors.push(d.params.exceptionDetails);};
+  const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error(method+' timed out'));},15000);pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));});
+  const ev=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result?.value;};
+  const check=(name,value)=>{assert.ok(value,name);results.push(name);console.log('PASS '+name);};
+  await send('Runtime.enable');await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride',{width:1200,height:1000,deviceScaleFactor:1,mobile:false});
+  await send('Page.navigate',{url:backend.url});
+  await until(()=>ev('!!document.querySelector("#teamSetup[open]")'));
+
+  const shot=async name=>fs.writeFile(path.join(out,name+'.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await ev('document.querySelector("#teamSetup").close()');
+  const click=selector=>ev('document.querySelector('+JSON.stringify(selector)+').click()');
+  const visible=selector=>ev('!!document.querySelector('+JSON.stringify(selector)+')?.open');
+  const fill=value=>ev('document.querySelector("#manageItemName").value='+JSON.stringify(value)+';document.querySelector("#manageItemName").dispatchEvent(new Event("input"))');
+  const submit=()=>ev('document.querySelector("#manageItemForm").requestSubmit()');
+  const closed=()=>until(async()=>!await visible('#manageItem'));
+  const projectAction=async action=>{await click('#projectMore');await click('[data-project-action="'+action+'"]');};
+  const sessionAction=async id=>{await click('#history [data-session-more="'+id+'"]');await click('[data-session-action="rename"]');};
+  const readState=()=>fetch(backend.url+'/api/state?project='+main).then(r=>r.json());
+  await projectAction('project');
+  check('project rename opens with selected name and keyboard focus',await ev('document.activeElement.id==="manageItemName"&&document.activeElement.value==="Original project"'));
+  await fill('Discard this name');await click('#manageItemCancel');
+  check('cancelling project rename preserves the name',(await readState()).project.name==='Original project');
+  await projectAction('project');await fill('   ');await submit();
+  check('blank name stays in the dialog with inline feedback',await ev('document.querySelector("#manageItemError").textContent==="Enter a name."&&document.querySelector("#manageItem").open'));
+  await fill('Renamed project');await shot('rename-project-desktop');
+  await ev(`window.originalFetch=window.fetch.bind(window);window.renameCalls=0;
+    window.fetch=(input,options)=>{
+      if(new URL(input,location.origin).pathname==='/api/projects/rename'){
+        window.renameCalls++;return new Promise(resolve=>window.finishRename=()=>resolve(new Response(JSON.stringify({error:'Temporary rename failure'}),{status:503})));
+      }return window.originalFetch(input,options);
+    }`);
+  await submit();await submit();
+  check('pending rename blocks duplicate submission and cancel',await ev('window.renameCalls===1&&document.querySelector("#manageItemCancel").disabled&&document.querySelector("#manageItemSubmit").disabled'));
+  await ev('window.finishRename()');
+  await until(()=>ev('document.querySelector("#manageItemError").textContent.includes("Temporary rename failure")'));
+  check('rename failure keeps the entered value for retry',await ev('document.querySelector("#manageItemName").value==="Renamed project"&&!document.querySelector("#manageItemSubmit").disabled'));
+  await ev('window.fetch=window.originalFetch');await submit();await closed();
+  await until(()=>ev('document.querySelector("#crumbProject").textContent==="Renamed project"'));
+  check('project name updates in picker and breadcrumb',await ev('document.querySelector("#projectPicker").selectedOptions[0].textContent==="Renamed project"'));
+  check('project rename leaves folder unchanged',(await readState()).project.folder===first);
+  await click('[data-page="sessions"]');await sessionAction(recent);await fill('Renamed recent session');
+  await shot('rename-session-desktop');await submit();await closed();
+  await until(()=>ev('document.querySelector("#history").textContent.includes("Renamed recent session")'));
+  check('recent session name updates in both lists',await ev('document.querySelector("#recent").textContent.includes("Renamed recent session")'));
+  await click('#history [data-session="'+recent+'"]');
+  await until(()=>ev('document.querySelector("#crumb").textContent.includes("Renamed recent session")'));
+  check('opened session uses the new title',true);
+  await click('[data-page="sessions"]');await click('#showArchivedSessions');
+  await until(()=>ev('!!document.querySelector('+JSON.stringify('#history [data-session-more="'+archived+'"]')+')'));
+  await sessionAction(archived);await fill('Renamed archived session');await submit();await closed();
+  await until(()=>ev('document.querySelector("#history").textContent.includes("Renamed archived session")'));
+  check('archived session can be renamed without restoring it',!(await readState()).sessions.some(s=>s.id===archived));
+  await sessionAction(archived);await fill('Cancelled archived title');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await closed();
+  check('Escape cancels session rename',await ev('document.querySelector("#history").textContent.includes("Renamed archived session")'));
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await sessionAction(archived);await shot('rename-session-mobile');
+  check('rename dialog fits phone-sized viewport',await ev('document.querySelector("#manageItem").scrollWidth<=document.querySelector("#manageItem").clientWidth+1'));
+  await click('#manageItemCancel');
+  await projectAction('delete');await shot('delete-project-mobile');
+  check('delete names project and explains files, conversations and queued work',await ev('document.querySelector("#manageItemDetail").textContent.includes("Renamed project")&&document.querySelector("#manageItemDetail").textContent.includes("all its conversations")&&document.querySelector("#manageItemDetail").textContent.includes("stay on disk")&&document.querySelector("#manageItemDetail").textContent.includes("cancelled")'));
+  check('delete focuses Cancel and hides name input',await ev('document.activeElement.id==="manageItemCancel"&&document.querySelector("#manageItemName").disabled'));
+  await click('#manageItemCancel');
+  check('cancelling deletion keeps both projects',(await readState()).projects.length===2);
+  await ev('location.reload()');
+  await until(()=>ev('document.querySelector("#crumbProject")?.textContent==="Renamed project"'));
+  await click('[data-page="sessions"]');
+  await until(()=>ev('document.querySelector("#history").textContent.includes("Renamed recent session")'));
+  check('project and session names survive page reload',true);
+  await projectAction('delete');
+  await ev(`window.originalFetch=window.fetch.bind(window);window.fetch=(input,options)=>new URL(input,location.origin).pathname==='/api/projects/delete'?Promise.resolve(new Response(JSON.stringify({error:'A task in this project is running. Stop it first.'}),{status:409})):window.originalFetch(input,options)`);
+  await submit();await until(()=>ev('document.querySelector("#manageItemError").textContent.includes("Stop it first")'));
+  check('running-work rejection leaves deletion open and retryable',await ev('document.querySelector("#manageItem").open&&!document.querySelector("#manageItemSubmit").disabled'));
+  await ev('window.fetch=window.originalFetch');
+  await send('Emulation.setDeviceMetricsOverride',{width:1200,height:1000,deviceScaleFactor:1,mobile:false});
+  await shot('delete-project-desktop');await submit();
+  await until(()=>ev('document.querySelector("#crumbProject")?.textContent==="Spare project"'));
+  if(await visible('#teamSetup'))await click('#teamSetupSkip');
+  check('deleting current default project switches to server-selected survivor',new URL(await ev('location.href')).searchParams.get('project')===other);
+  check('deleted project vanishes from picker',await ev('!Array.from(document.querySelector("#projectPicker").options).some(p=>p.value==='+JSON.stringify(main)+')'));
+  check('project files remain on disk',await fs.readFile(path.join(first,'keep.txt'),'utf8')==='Project files stay.');
+  const missing=await fetch(backend.url+'/api/state?project='+main);
+  check('deleted project URL returns 404',missing.status===404);
+  await projectAction('delete');await submit();
+  await until(()=>ev('document.querySelector("#manageItemError").textContent.includes("at least one project")'));
+  check('last project cannot be deleted and shows server explanation',await visible('#manageItem'));
+  await click('#manageItemCancel');await shot('remaining-project-desktop');
+  check('no page errors',errors.length===0);
+  await fs.writeFile(path.join(out,'results.json'),JSON.stringify({results,errors},null,2));
+}finally{
+  ws?.close();
+  for(const child of children.reverse()){
+    if(child.exitCode!==null)continue;
+    const done=new Promise(r=>child.once('exit',r));child.kill();await done;
+  }
+  if(!path.resolve(temp).startsWith(await fs.realpath(os.tmpdir())+path.sep))throw Error('Unsafe temporary path');
+  await fs.rm(temp,{recursive:true,force:true,maxRetries:15,retryDelay:150});
+}

@@ -5,7 +5,7 @@
 <script src="/navpref.js"></script>
 <aside class="sidebar" id="sidebar">
   <div class="brand"><img src="/icon.svg" alt=""><span>Relay<span class="brandlight"> Studio</span></span><button id="navToggle" class="iconbtn navtoggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse navigation" title="Collapse navigation"><i data-icon="navcollapse"></i></button></div>
-  <label class="projectbox"><span class="eyebrow">Project</span><span class="pickerwrap"><i data-icon="folder"></i><select id="projectPicker" aria-label="Project" disabled><option>Projects</option></select></span></label>
+  <div class="projectcontrol"><label class="projectbox"><span class="eyebrow">Project</span><span class="pickerwrap"><i data-icon="folder"></i><select id="projectPicker" aria-label="Project" disabled><option>Projects</option></select></span></label><button id="projectMore" class="iconbtn" type="button" aria-label="Project actions" title="Project actions" aria-haspopup="menu" aria-expanded="false" aria-controls="projectActions" disabled>&#8943;</button></div>
   <button id="new" class="button newbtn" title="New session" aria-label="New session"><i data-icon="plus"></i><span>New session</span></button>
   <button id="continueClaude" class="button continueclaude" type="button" title="Continue a Claude session" aria-label="Continue a Claude session"><i data-icon="terminal"></i><span>Continue a Claude session…</span></button>
   <nav aria-label="Workspace navigation">
@@ -15,6 +15,7 @@
     <button data-page="analytics" class="nav" title="Usage &amp; costs" aria-label="Usage &amp; costs"><i data-icon="chart"></i><span>Usage &amp; costs</span></button>
     <button id="roadmapNav" type="button" class="nav" title="Roadmap: what is built and what is next" aria-label="Roadmap"><i data-icon="map"></i><span>Roadmap</span></button>
   </nav>
+  <button id="relayImportOpen" class="nav" type="button" title="Import from another Relay" aria-haspopup="dialog" aria-controls="relayImportDialog" hidden><i data-icon="folder"></i><span>Import from another Relay…</span></button>
   <div class="recentbox"><div class="eyebrow">Recent sessions</div><div id="recent"></div></div>
   <div class="sidefoot"><button class="nav settingsBtn" title="Settings" aria-label="Settings"><i data-icon="settings"></i><span>Settings</span></button><div class="local"><b class="signal"></b> Local instance</div></div>
 </aside>
@@ -38,6 +39,7 @@
   <div id="updatebar" class="updatebar" hidden role="status"><span id="updateText">Relay was updated. Restart to load the changes.</span><button type="button" id="restartBtn" class="button primary">Restart Relay</button><button type="button" id="holdBtn" class="button" hidden>Pause new starts</button><button type="button" id="updateLater" class="linkbtn">Later</button></div>
   <div id="newsbar" class="newsbar" hidden role="status"><div id="newsText"></div><button type="button" id="newsClose" class="linkbtn">Got it</button></div>
 
+  <section id="relayImport" class="relay-import" aria-label="Import saved conversations" hidden><div><strong id="relayImportTitle"></strong><p id="relayImportDetail">Copy conversations from this folder’s Relay. This is a one-time copy; the two apps will not stay in sync. Unfinished tasks arrive stopped.</p><details><summary>What is included?</summary><p>Conversations, messages, tasks and team settings. Restore points, saved agent sessions, side chats, project notes and collaboration retry state are not copied.</p></details><p id="relayImportStatus" role="status"></p></div><button type="button" id="relayImportAction" class="button">Check conversations</button><button type="button" id="relayImportDismiss" class="iconbtn" aria-label="Dismiss conversation import suggestion">&#10005;</button></section>
   <section id="studio" class="workspace">
     <div class="center">
       <div class="stage" id="stage">
@@ -159,7 +161,14 @@
     <div class="panel listpanel"><label class="sr" for="searchInput">Search conversations</label><input id="searchInput" class="searchbox" type="search" maxlength="200" placeholder="Search messages and session titles…" autocomplete="off"><div id="searchResults" class="searchresults"></div></div></section>
   <section id="analytics" class="page" hidden><div class="pagehead"><div><h1>Usage &amp; costs</h1><p>Token usage and cost for the selected project.</p></div><div class="range"><span>Reporting period</span><select id="days" aria-label="Reporting period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select></div></div><div id="insights"></div></section>
 </main>
-<div id="sessionActions" class="menu session-actions" role="menu" aria-label="Session actions" hidden><button type="button" role="menuitem" data-session-action="archive">Archive</button><button type="button" role="menuitem" data-session-action="delete" class="session-delete">Delete…</button></div>
+<div id="sessionActions" class="menu session-actions" role="menu" aria-label="Session actions" hidden><button type="button" role="menuitem" data-session-action="archive">Archive</button><button type="button" role="menuitem" data-session-action="rename">Rename&hellip;</button><button type="button" role="menuitem" data-session-action="delete" class="session-delete">Delete…</button></div>
+<div id="projectActions" class="menu session-actions" role="menu" aria-label="Project actions" hidden><button type="button" role="menuitem" data-project-action="project">Rename project&hellip;</button><button type="button" role="menuitem" data-project-action="delete" class="session-delete">Delete project&hellip;</button></div>
+<dialog id="manageItem" aria-labelledby="manageItemTitle" aria-describedby="manageItemDetail"><form id="manageItemForm">
+  <h2 id="manageItemTitle">Rename</h2><p id="manageItemDetail"></p><p id="manageItemFolder" class="manage-folder muted"></p>
+  <label id="manageItemField" class="field"><span id="manageItemLabel">Name</span><input id="manageItemName" required maxlength="120" autocomplete="off"></label>
+  <p id="manageItemError" class="err" role="alert"></p>
+  <div class="session-confirm-buttons"><button id="manageItemCancel" class="button" type="button">Cancel</button><button id="manageItemSubmit" class="button primary" type="submit">Save name</button></div>
+</form></dialog>
 <dialog id="sessionConfirm" class="session-confirm" aria-labelledby="sessionConfirmTitle" aria-describedby="sessionConfirmText">
   <form id="sessionConfirmForm">
     <h2 id="sessionConfirmTitle">Delete session?</h2><p id="sessionConfirmName" class="session-confirm-name"></p><p id="sessionConfirmText"></p>
@@ -190,9 +199,19 @@
 </dialog>
 <dialog id="newProject"><form id="projectForm"><div class="sectionhead"><h2>Add project</h2><button id="closeProject" class="iconbtn" type="button" aria-label="Close project setup">✕</button></div>
 <label class="field">Project name<input id="projectName" required maxlength="80" placeholder="e.g. Game prototype"></label>
-<label class="field">Project folder<input id="projectFolder" required placeholder="D:\Projects\GamePrototype"><small>Agents start in this folder. Use a separate folder for each project.</small></label>
+<div class="field"><label for="projectFolder">Project folder</label><span class="inlinefield"><input id="projectFolder" required placeholder="D:\Projects\GamePrototype"><button id="projectBrowse" type="button" class="button" hidden>Browse…</button></span><small>Agents start in this folder. Use a separate folder for each project.</small></div>
 <label class="check createFolder"><input type="checkbox" id="createFolder">Create this folder if it doesn’t exist</label>
 <p id="projectError" class="err" role="alert"></p><button class="send">Add project</button></form></dialog>
+<dialog id="relayImportDialog" aria-labelledby="relayImportHeading"><form id="relayImportForm">
+  <div class="sectionhead"><h2 id="relayImportHeading">Import from another Relay</h2><button id="relayImportClose" class="iconbtn" type="button" aria-label="Close import">✕</button></div>
+  <p id="relayImportTarget"></p>
+  <p>Choose the folder where your old Relay saved its data, even if it is a different project. Only conversations matching the current project’s folder will be copied.</p>
+  <label for="relayImportFolder">Old Relay folder</label><div class="inlinefield"><input id="relayImportFolder" required placeholder="D:\Apps\Alex" autocomplete="off"><button id="relayImportBrowse" class="button" type="button">Browse…</button></div>
+  <p class="muted">Select the folder containing .relay, not .relay itself. This is a one-time copy; the two apps will not stay in sync. Originals stay unchanged and unfinished tasks arrive stopped.</p>
+  <details><summary>What is included?</summary><p>Conversations, messages, tasks and team settings. Restore points, saved agent sessions, side chats, project notes and collaboration retry state are not copied.</p></details>
+  <p id="relayImportPreview" role="status"></p><p id="relayImportError" class="err" role="alert"></p>
+  <button id="relayImportConfirm" class="send" type="submit">Check conversations</button>
+</form></dialog>
 <dialog id="claudePicker" class="claudepicker" aria-labelledby="claudePickerTitle">
   <div class="sectionhead"><h2 id="claudePickerTitle">Continue a Claude session</h2><button id="closeClaudePicker" type="button" class="iconbtn" aria-label="Close session picker">✕</button></div>
   <p>Destination: <strong id="claudeDestination"></strong><br><code id="claudeDestinationFolder"></code></p>
@@ -215,6 +234,16 @@
   <div class="dotsactions"><button type="button" id="dotsRefresh" class="button">Refresh sample</button><button type="button" id="dotsCopy" class="button primary" disabled>Copy reviewed sample</button></div>
 </dialog>
 <dialog id="settings"><form id="prefs"><div class="sectionhead"><h2>Relay settings</h2><button id="close" type="button" class="iconbtn" aria-label="Close settings">✕</button></div>
+<details id="phoneAccess"><summary>Phone access</summary>
+<p class="muted">Open your conversations on a phone connected to the same Wi-Fi. Your PC runs the agents. Keep Relay running, including in the tray, and keep the PC awake.</p>
+<p class="muted small">Use a trusted private network: this local connection uses HTTP. Pairing remembers one browser; pairing another replaces it.</p>
+<label class="field">PC network<select aria-label="Phone network"></select></label>
+<label class="field">Phone port<input type="number" min="1024" max="65535" value="4318" aria-label="Phone port"></label>
+<div class="workspace-actions"><button type="button" class="button" data-phone-enable>Turn on phone access</button><button type="button" class="button" data-phone-off hidden>Turn off phone access</button><button type="button" class="button" data-phone-invite hidden>Show pairing code</button><button type="button" class="button" data-phone-forget hidden>Forget paired phone</button></div>
+<p data-phone-status role="status">Phone access is off.</p>
+<div data-phone-invitation hidden><div data-phone-qr></div><label class="field">Pairing link<input data-phone-link readonly aria-label="Pairing link"></label><button type="button" class="button" data-phone-copy>Copy link</button><p data-phone-expires class="muted small"></p><p>Scan the code with your phone camera, then tap Connect.</p></div>
+<p class="muted small">If the phone cannot connect, check that both devices use the same Wi-Fi, allow Relay’s Node runtime through Windows Firewall on private networks, and disable Wi-Fi client isolation. After a PC address change, open this panel for the current link.</p>
+</details>
 <section id="agentSetup" aria-labelledby="agentSetupTitle"><h3 id="agentSetupTitle">Agent setup</h3>
 <p class="muted small">Use your own Codex and Claude Code installations. Leave the path blank for automatic discovery. Saving a path affects future turns; it does not restart work. Sign-in checks run on request and after completing a sign-in launched by Relay.</p>
 <div id="agentSetupRows"></div><p id="agentSetupError" role="alert"></p>
@@ -224,10 +253,10 @@
 <p class="muted small">Preview an anonymous status sample for the selected project. Nothing is sent to Dots. Review the exact text before deciding whether to share it.</p>
 <button type="button" id="dotsOpen" class="button">Preview for Dots</button></section>
 <details id="dotsLiveScope" data-browser-only><summary>Proposed live Dots scope · disabled</summary><div id="dotsLiveScopeBody"><p class="muted small">Open to inspect the proposed data, recipient, transport and revocation scope. Opening sends nothing to Dots.</p></div></details>
-<label class="field">Codex model<input id="codexModel" list="codexChoices" maxlength="180" autocomplete="off"><small>Choose a suggestion or enter a model available to your Codex login. In the desktop app, blank uses the CLI default.</small></label>
+<label class="field">Codex model<input id="codexModel" list="codexChoices" maxlength="180" autocomplete="off"><small>Choose a suggestion or enter a model available to your Codex login. Blank uses gpt-6-astra (or the configured Relay default).</small></label>
 <label class="check"><input type="checkbox" id="codexThreadResume">Continue Codex sessions (experimental). Keeps Codex’s earlier context within each conversation; savings vary. Off by default. Applies to future turns.</label>
 <datalist id="codexChoices"><option value="gpt-6-astra"></option><option value="gpt-5.6-sol"></option><option value="gpt-5.6-terra"></option><option value="gpt-5.6-luna"></option><option value="gpt-5.5"></option></datalist>
-<label class="field">Claude Code model<input id="claudeModel" list="claudeChoices" maxlength="180" autocomplete="off" placeholder="Claude Code default"><small>Choose an alias, enter a full model ID, or leave blank for the CLI default.</small></label>
+<label class="field">Claude Code model<input id="claudeModel" list="claudeChoices" maxlength="180" autocomplete="off" placeholder="Claude Code default"><small>Choose an alias or enter a full model ID. Blank uses sonnet.</small></label>
 <datalist id="claudeChoices"><option value="sonnet"></option><option value="opus"></option><option value="fable"></option><option value="haiku"></option></datalist>
 <label class="check"><input type="checkbox" id="askQuestions">Agents may ask me questions: an agent that needs a decision only you can make pauses its stage and shows a short question form. Applies from the next agent turn.</label>
 <label class="field">Legacy discussion depth<select id="discussionRounds"><option value="2">Thorough: up to 2 revision rounds</option><option value="1">Quick: 1 revision round</option><option value="0">Direct: decide after the first challenge</option></select><small>Only used by the older Autonomous team workflow. Work together uses a short plan without debate rounds.</small></label>
@@ -235,7 +264,12 @@
 <label class="field">Tasks at the same time<select id="concurrency"><option value="1">1: one task at a time</option><option value="2">2 (default)</option><option value="3">3</option><option value="4">4</option></select><small>Tasks in different projects can run side by side. A project never runs two tasks at once, and projects that share a folder take turns. Tasks running together share your Claude and Codex usage limits. While a daily spending limit is set, Relay runs one task at a time.</small></label>
 <label class="check"><input type="checkbox" id="notify">Notify me when a task finishes or needs attention while Relay is in the background</label>
 <label class="check"><input type="checkbox" id="chime">Play a sound when a task finishes or needs attention <span data-browser-only>(also works on the phone page while it’s open)</span></label>
+<details id="phoneboxHelp"><summary>PhoneBox setup and troubleshooting</summary>
+<p>PhoneBox is the separate status widget integration. Phone access above opens your full Relay conversations; Phone alerts below sends notifications.</p>
+<ol><li>Start the PhoneBox agent on this PC and pair your phone in PhoneBox.</li><li>In PhoneBox, open Settings &rarr; Pages &rarr; Import and select <code>integrations/phonebox/relay-studio-page.json</code> from the Relay source folder.</li><li>Keep browser Relay and its Studio widget running. The widget sends status to the PhoneBox agent at <code>http://127.0.0.1:8765</code>.</li><li>If the widget stays offline, check that PhoneBox is running, then use Relay&#39;s Details &rarr; Connections &rarr; PhoneBox &rarr; Check in the browser version.</li></ol>
+<p><b>The standalone desktop app does not currently ship the PhoneBox feed.</b> Use the browser version for PhoneBox, or Settings &rarr; Phone access in this app for conversations on your phone. Importing the page alone does not start the feed.</p></details>
 <details><summary>Phone alerts</summary><p class="muted">Get a push alert on your phone when a task finishes, fails or needs you, even when Relay isn’t open there. Install the free <b>ntfy</b> app on your phone, subscribe to the topic below, and Relay sends alerts through that ntfy server. Anyone who knows the topic can read its alerts, so keep it random.</p>
+<p class="muted small">For notification taps to open the session, enable Phone access and pair the same phone browser that opens ntfy links. Use the normal browser, not a private tab or ntfy&#39;s separate in-app browser. The PC must be running and reachable on the same local network. If pairing is requested, open the notification in your already paired browser.</p>
 <label class="field">Topic<span class="inlinefield"><input id="alertTopic" maxlength="64" placeholder="Off" autocomplete="off" spellcheck="false"><button type="button" id="alertGenerate" class="button">Generate</button></span><small>Leave empty to turn phone alerts off.</small></label>
 <label class="field">Server<input id="alertServer" maxlength="200" placeholder="https://ntfy.sh" spellcheck="false"><small>Use your own ntfy server here if you run one.</small></label>
 <fieldset class="checkrow"><legend>Alert me when a task</legend><label class="check"><input type="checkbox" id="alertDone">finishes</label><label class="check"><input type="checkbox" id="alertError">fails</label><label class="check"><input type="checkbox" id="alertBlocked">needs my decision</label><label class="check"><input type="checkbox" id="alertLimit">reaches a spending limit</label></fieldset>

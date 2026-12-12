@@ -4,6 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
+import {missingImports} from './imports.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url)), root=path.dirname(here);
 const output=path.join(here,'resources'), cache=path.join(here,'cache');
@@ -25,6 +26,23 @@ const licenseFile=path.join(cache,`node-${runtime.version}-LICENSE`);
 let license=await fs.readFile(licenseFile).catch(()=>null);
 if(!license){license=await download(runtime.licenseUrl);await fs.writeFile(licenseFile,license);}
 if(sha(license)!==runtime.licenseSha256)throw Error('Node license checksum mismatch');
+const files=[
+  'agent-launcher.mjs','agent-onboarding.mjs','agent-threads.mjs','agent-setup.mjs','desktop-state.mjs','agents.mjs','alerts.mjs','assets.mjs','claude-sessions.mjs','collaboration.mjs',
+  'export.mjs','gallery.mjs','handoff.mjs','merge-resolution.mjs','metrics.mjs','pair.mjs','permissions.mjs','phone.mjs',
+  'project-connections.mjs','project-files.mjs','project-images.mjs','project-profile.mjs',
+  'provider-limits.mjs','questions.mjs','queue.mjs','references.mjs','relay-import.mjs','review-material.mjs','server.mjs',
+  'session-todos.mjs','side-chats.mjs','snapshots.mjs','storage.mjs','workspaces.mjs','package.json','ROADMAP.md',
+  'desktop/bootstrap.mjs','desktop/notices/THIRD-PARTY-NOTICES.txt','desktop/notices/rust-dependencies.json',
+];
+for(const entry of await fs.readdir(path.join(root,'public'),{withFileTypes:true})){
+  if(entry.name.startsWith('studio-widget'))continue;
+  if(entry.isFile()&&/\.(?:html|js|css|png|svg|txt)$/.test(entry.name))files.push('public/'+entry.name);
+}
+// Every relative import of a staged module must itself be staged. The list above is hand-maintained.
+const sources=new Map();
+for(const name of files)sources.set(name,await fs.readFile(path.join(root,name),'utf8').catch(()=>{throw Error('Staged file not found: '+name);}));
+const unstaged=missingImports(sources);
+if(unstaged.length)throw Error('Local imports are not staged (add them to desktop/stage.mjs):\n'+unstaged.map(m=>`  ${m.from} imports ${m.target}`).join('\n'));
 // Resolve and check the exact generated directory before recursive cleanup.
 if(path.resolve(output)!==path.join(path.resolve(here),'resources'))throw Error('Unsafe staging directory');
 const existing=await fs.lstat(output).catch(()=>null);
@@ -33,18 +51,6 @@ if(existing)await fs.rm(output,{recursive:true,force:true});
 await fs.mkdir(path.join(output,'runtime'),{recursive:true});
 await fs.writeFile(path.join(output,'runtime/node.exe'),bytes);
 await fs.writeFile(path.join(output,'runtime/LICENSE'),license);
-const files=[
-  'agent-launcher.mjs','agent-onboarding.mjs','agent-setup.mjs','desktop-state.mjs','agents.mjs','alerts.mjs','assets.mjs','claude-sessions.mjs','collaboration.mjs',
-  'export.mjs','gallery.mjs','handoff.mjs','merge-resolution.mjs','metrics.mjs','pair.mjs','permissions.mjs',
-  'project-connections.mjs','project-files.mjs','project-images.mjs','project-profile.mjs',
-  'provider-limits.mjs','questions.mjs','queue.mjs','references.mjs','review-material.mjs','server.mjs',
-  'side-chats.mjs','snapshots.mjs','storage.mjs','workspaces.mjs','package.json','ROADMAP.md',
-  'desktop/bootstrap.mjs','desktop/notices/THIRD-PARTY-NOTICES.txt','desktop/notices/rust-dependencies.json',
-];
-for(const entry of await fs.readdir(path.join(root,'public'),{withFileTypes:true})){
-  if(entry.name.startsWith('studio-widget'))continue;
-  if(entry.isFile()&&/\.(?:html|js|css|png|svg|txt)$/.test(entry.name))files.push('public/'+entry.name);
-}
 const manifest=[];
 for(const name of files.sort()){
   const source=path.join(root,name);

@@ -275,7 +275,7 @@ export async function runTask(store, job, adapters=providers) {
     const team=store.sessionTeam?.(job.session)??null;
     const began=lineage.find(m=>m.created)?.created;
     const teamChanged=!!(team&&began&&team.updated>began);
-    const promptOptions={decisions,notes,profile,note,goal:job.text,directions:allDirections,evidence,attachments:attached,questions,work:!!continuation,team,teamChanged};
+    const promptOptions={todos:store.sessionTodos?.(job.session)||[],decisions,notes,profile,note,goal:job.text,directions:allDirections,evidence,attachments:attached,questions,work:!!continuation,team,teamChanged};
     const fullPrompt=buildPrompt(agent,history,sequence.length>1,edits,job.mode,instruction,promptOptions);
     // The task goal is repeated every resumed turn (core briefing): a compacted thread may have lost it.
     const prompt=thread?.resumed?buildPrompt(agent,history.filter(fresh),sequence.length>1,edits,job.mode,instruction,{...promptOptions,directions,work:true,

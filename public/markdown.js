@@ -96,6 +96,15 @@ export function markdown(source, project, options={}){
       flush();const code=[];i++;
       while(i<lines.length&&!(lines[i].trim().startsWith(open[1][0].repeat(3))&&fence.test(lines[i])))code.push(lines[i++]);
       i++;
+      if(open[2]==='relay-todos'){
+        try{
+          const value=JSON.parse(decode(code.join('\n')));
+          if(Array.isArray(value.items)&&value.items.length&&value.items.every(item=>item&&typeof item.text==='string'&&['pending','in_progress','done','blocked'].includes(item.status))){
+            const labels={pending:'To do',in_progress:'In progress',done:'Done',blocked:'Blocked'};
+            html.push('<details class="todo-update"><summary>Updated session checklist</summary><ul>'+value.items.map(item=>'<li>'+esc(item.text)+' <small>('+labels[item.status]+')</small></li>').join('')+'</ul></details>');continue;
+          }
+        }catch{}
+      }
       html.push('<div class="code"><button type="button" class="copy" data-copy-code title="Copy code">Copy</button><pre><code>'+code.join('\n')+'</code></pre></div>');
       continue;
     }

@@ -1,4 +1,7 @@
 import './desktop-state.js';
+import {createNameManager} from './manage-names.js';
+import {createPhoneSettings} from './phone-access.js';
+import {createDesktopProjects} from './desktop-projects.js';
 import {createDesktopSetup} from './desktop-setup.js';
 import {projectRunning, projectSelection} from './studio-project.js';
 import { people, drawPerson, startStudio } from './studio.js';
@@ -56,6 +59,7 @@ const clock=ms=>{
 };
 const time=ms=>ms?new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
 const store={get:k=>{try{return localStorage.getItem(k);}catch{return null;}},set:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v);}catch{}}};
+const onPhone=document.documentElement.dataset.profile==='phone';
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const failedStates=['error','stopped','interrupted'];
 const stateLabels={queued:'Queued',running:'Running',done:'Done',error:'Failed',stopped:'Stopped',interrupted:'Interrupted',cancelled:'Removed',paused:'Paused',blocked:'Blocked',skipped:'Skipped',asking:'Needs your answers',waiting_limit:'Waiting for reset',held:'Not started'};
@@ -176,8 +180,8 @@ const replyKey=message=>'relay.reply.'+projectId+'.'+message;
 // New sessions have no server record yet. Keep their team alongside the composer draft.
 const teamDraftKey=()=>'relay.teamDraft.'+projectId;
 const emptyTeam=()=>({codex:{model:'',roles:''},claude:{model:'',roles:''},both:{roles:''}});
-const teamValue=team=>({codex:{model:team?.codex?.model||'',roles:team?.codex?.roles||''},claude:{model:team?.claude?.model||'',roles:team?.claude?.roles||''},both:{roles:team?.both?.roles||''}});
-let sessionTeam=null,teamContext=null,teamSaving=false,teamOpening=0;
+const teamValue=team=>({codex:{model:team?.codex?.model||state?.settings?.codexModel||'gpt-6-astra',roles:team?.codex?.roles||''},claude:{model:team?.claude?.model||state?.settings?.claudeModel||'sonnet',roles:team?.claude?.roles||''},both:{roles:team?.both?.roles||''}});
+let sessionTodos=[],sessionTeam=null,teamContext=null,teamSaving=false,teamOpening=0;
 const teamEdits=new Map();
 function newSessionTeam(){
   try{const saved=store.get(teamDraftKey());if(saved!==null)return teamValue(JSON.parse(saved));}catch{}
@@ -254,7 +258,7 @@ async function api(url,data){
   if(url==='restart')await window.relayDraftBackup?.flush();
   const endpoint=new URL('/api/'+url,location.origin);
   if(projectId)endpoint.searchParams.set('project',projectId);
-  const res=await fetch(endpoint,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Token':state?.token||''},body:JSON.stringify({...data,project:projectId})});
+  const res=await fetch(endpoint,data===undefined?{signal:AbortSignal.timeout(15000)}:{method:'POST',...(onPhone?{signal:AbortSignal.timeout(20000)}:{}),headers:{'Content-Type':'application/json','X-Relay-Token':state?.token||''},body:JSON.stringify({...data,project:projectId})});
   const json=await res.json();if(!res.ok)throw Object.assign(Error(json.error||'Request failed.'),{status:res.status,data:json});return json;
 }
 const checkPaths=createPathLinks(api);
@@ -287,7 +291,7 @@ const fileButton=f=>'<button type="button" class="filelink" data-file="'+esc(f)+
 function setId(value){
   sideChats.reset();mergeResolver.reset();workspaceTools.reset();galleryReview.reset();
   sessionVersion++;id=value;sessionTeam=null;selectedSession=state?.sessions.find(s=>s.id===value)||archivedSessions.find(s=>s.id===value)||null;sessionStorage.setItem(sessionKey(),value);
-  records=[];tasks=[];snaps=[];questionReqs=[];permissionRecords=[];syncedId='';clearTranscript();opened.clear();followNext=true;$('#newTask').checked=false;
+  records=[];tasks=[];sessionTodos=[];snaps=[];questionReqs=[];permissionRecords=[];syncedId='';clearTranscript();opened.clear();followNext=true;$('#newTask').checked=false;
   $('#prompt').value=store.get(draftKey())||'';
   attach.load();loadQuotes();
 }
@@ -311,7 +315,7 @@ $('#quoteList').addEventListener('click',e=>{
 {let lastMention=null;$('#prompt').addEventListener('input',()=>{const m=mentionOf($('#prompt').value);if(m!==lastMention){lastMention=m;updateComposer();}});}
 function switchProject(next,session){
   saveDraft();
-  const url=new URL(location.href);url.searchParams.set('project',next);url.hash=page;
+  const url=new URL(location.href);url.searchParams.set('project',next);url.hash=session?'studio':page;
   if(session)url.searchParams.set('session',session);else url.searchParams.delete('session');
   location.assign(url.href);
 }
@@ -320,10 +324,11 @@ function projectMenu(){
   const busy=new Set([...(state.running||[]).map(r=>r.project),...(state.active?[projectId]:[])]);
   const picker=$('#projectPicker'),key=JSON.stringify([state.projects,[...busy]]);
   if(picker.dataset.key!==key){
-    picker.replaceChildren(...state.projects.map(p=>{const option=new Option(p.name+(busy.has(p.id)?' ● running':''),p.id);option.title=p.folder;return option;}),new Option('+ Add project…','add'));
+    picker.replaceChildren(...state.projects.map(p=>{const option=new Option(p.name+(busy.has(p.id)?' ● running':''),p.id);option.title=p.folder;return option;}),...onPhone?[]:[new Option('+ Add project…','add')]);
     picker.dataset.key=key;
   }
   picker.disabled=pending;picker.value=projectId;picker.title=state.project.folder;
+  $('#projectMore').disabled=pending;
   $('#crumbProject').textContent=state.project.name;$('#crumbProject').title=state.project.folder;
 }
 $('#projectPicker').onchange=e=>{
@@ -332,6 +337,18 @@ $('#projectPicker').onchange=e=>{
   e.target.value=projectId;$('#projectForm').reset();$('#projectError').textContent='';$('#newProject').showModal();
 };
 $('#closeProject').onclick=()=>$('#newProject').close();
+const nameManager=createNameManager({api,project:()=>state?.project,refresh,toast,
+  onProjectRenamed:project=>{state.project=project;state.projects=state.projects.map(p=>p.id===project.id?project:p);projectMenu();},
+  onSessionRenamed:(session,title)=>{
+    for(const rows of [state.sessions,archivedSessions])for(const row of rows)if(row.id===session)row.title=title;
+    if(selectedSession?.id===session)selectedSession={...selectedSession,title};
+    history();crumb();
+  },
+  onProjectDeleted:next=>switchProject(next)
+});
+const desktopProjects=createDesktopProjects({api,project:()=>projectId,onImported:async()=>{
+  const loaded=await refresh();if(loaded){archivesLoaded=false;if(showArchived)await loadArchives();navigate('sessions');}return loaded;
+}});
 $('#projectForm').onsubmit=async e=>{
   e.preventDefault();const submit=e.submitter||$('#projectForm .send');submit.disabled=true;
   try{const p=await api('projects',{name:$('#projectName').value,folder:$('#projectFolder').value,createFolder:$('#createFolder').checked});switchProject(p.id);}
@@ -368,7 +385,7 @@ async function findClaudeSessions(){
         claudeAttaching=true;$('#closeClaudePicker').disabled=true;
         for(const b of $('#claudePicker').querySelectorAll('button,input'))b.disabled=true;
         $('#claudePickerError').textContent='';$('#claudePickerStatus').textContent='Copying '+sizeLabel(s.size)+' into Relay…';
-        if(claudeAttachRequest?.key!==s.key)claudeAttachRequest={key:s.key,requestKey:crypto.randomUUID()};
+        if(claudeAttachRequest?.key!==s.key)claudeAttachRequest={key:s.key,requestKey:newKey()};
         try{
           const result=await api('claude-sessions',claudeAttachRequest);
           $('#claudePicker').close();setMode('claude',{keepAccess:true});openSession(result.session);
@@ -541,7 +558,10 @@ function roster(){
     const side=(state?.sides||[]).filter(r=>r.agent===key).length;
     const away=projectRunning(state).filter(r=>r.agent===key&&r.task!==state?.active?.id&&!r.side).length;
     const status=on?((lane?lane.phase:state.active.phase)||'Working')+(side?' · +side question':''):available===false?'Offline':side?'Answering a side question':away?(away>1?'Other tasks ×'+away:'Other task'):sleeping(lim,Date.now()+skew,model)?'Asleep':available?(lim?.manualWakeAt?'Available · unconfirmed':otherModelLimited(lim,Date.now()+skew,model)?'Idle · '+lim.model+' limited':'Idle'):'Offline';
-    return '<button class="party'+(on?' on':'')+'" data-select="'+key+'" title="Ask '+p.name+'" style="--agent:'+p.color+'"><span class="portrait"><canvas></canvas></span><span class="who"><strong>'+p.name+'</strong><small>'+esc(p.role)+'</small></span><span class="state '+(on||side||away?'busy':available?'':'off')+'">'+esc(status)+'</span></button>';
+    const used=totals(latestRows.filter(r=>r.agent===key&&r.day===dateKey(new Date())));
+    const allowance=sleeping(lim,Date.now()+skew,model)?limitLabel(lim,Date.now()+skew):'Limit remaining unavailable';
+    const usage=(used.runs&&!used.metered?'Usage unreported':compact(tokenSum(used))+' tokens today')+' · '+allowance;
+    return '<button class="party'+(on?' on':'')+'" data-select="'+key+'" title="Ask '+p.name+'" style="--agent:'+p.color+'"><span class="portrait"><canvas></canvas></span><span class="who"><strong>'+p.name+'</strong><small>'+esc(p.role)+'</small><small class="agent-usage" title="This project&#39;s recorded usage. Provider subscription allowance is not reported.">'+esc(usage)+'</small></span><span class="state '+(on||side||away?'busy':available?'':'off')+'">'+esc(status)+'</span></button>';
   }).join('')+((buttons)=>buttons?'<div class="wake-controls">'+buttons+'</div>':'')(ids.map(a=>wakeButtons(a)).join(''));
   if($('#roster').dataset.html===html)return;
   $('#roster').dataset.html=html;$('#roster').innerHTML=html;
@@ -562,7 +582,7 @@ function roster(){
 function studioMode(){
   const pref=store.get('relay.studio');
   if(pref==='expanded'||pref==='compact')return pref;
-  return 'expanded';
+  return onPhone?'compact':'expanded';
 }
 function applyStudio(){
   const focus=store.get('relay.studio.focus')==='true';
@@ -1008,6 +1028,13 @@ function pairHTML(chain,running){
     (!running&&!w.discarded?'<p class="muted small">This is a legacy task. Start a new Build together task to work in your folder; these copies are not applied automatically.</p>':'')+
     (keep?'<details class="discardcopies"><summary>Discard saved work…</summary><p class="muted small">Deleting these copies removes their saved implementations. Your project folder is not changed.</p><button type="button" class="linkbtn" data-pair-discard="'+w.root+'">Delete the separate copies</button></details>':'')+'</details>';
 }
+function todosHTML(running,chain){
+  const active=sessionTodos.filter(item=>item.status==='in_progress'&&chain.ids.has(item.task));
+  const current=active.map(item=>{const working=running&&(state.active.lanes?.length?state.active.lanes.some(l=>l.agent===item.agent&&l.state==='running'):state.active.agent===item.agent);return '<p class="todo-current">'+dot(item.agent)+'<b>'+esc(agentName(item.agent))+(working?' · Working on':' · Last reported')+'</b><br>'+esc(item.text)+'</p>';}).join('');
+  return '<section class="session-todos"><h3>Session to-do list</h3>'+current+
+    (sessionTodos.length?'<ul>'+sessionTodos.map(item=>'<li class="todo-'+item.status+'"><label><input type="checkbox" data-todo-agent="'+esc(item.agent)+'" data-todo-id="'+esc(item.id)+'" '+(item.status==='done'?'checked ':'')+'><span>'+esc(item.text)+'<small>'+esc(agentName(item.agent))+' \u00b7 '+esc({pending:'To do',in_progress:'In progress',done:'Done',blocked:'Blocked'}[item.status])+'</small></span></label></li>').join('')+'</ul>':'<p class="muted small">Agents will add items here during multi-step work.</p>')+'</section>';
+}
+
 function taskCard(){
   // The running task takes priority over tasks queued behind it in the same session.
   // The page shows a one-line task bar (#taskcard); everything else about the task is in #taskdetails,
@@ -1029,7 +1056,7 @@ function taskCard(){
   const tone=running?'running':queued?'queued':t.state==='asking'?'asking':['paused','waiting_limit'].includes(t.state)?'paused':t.state==='blocked'?'blocked':failedStates.includes(t.state)?'failed':t.state==='done'?(chain.mode==='explore'?'choose':'done'):'idle';
   const line=teamSummary(chain,running);
   const next=t.state==='done'&&!running?followUps(chain):[];
-  const key=JSON.stringify([chain.root,list.length,list.map(c=>c.latest.state),label,stages.map(s=>[s.status,s.attempts,s.agent]),position,options,point&&[point.step,point.message?.detail],ev.files.length,ev.checks,next,JSON.stringify(snapFor(chain)),t.note,state?.active?.phase,state?.active?.stepStarted,state?.active?.pausing,line,chain.messages.length,Object.values(state?.agents||{}),JSON.stringify(state?.providerLimits||{}),t.claudeModel,t.codexModel,state?.settings?.claudeModel,state?.settings?.codexModel,state?.settings?.autoResume,JSON.stringify([t.wait,t.waitStatus]),JSON.stringify(state?.active?.lanes||null),JSON.stringify(pairRecords),permissionsHTML(),health.h,health.runs.map(r=>[r.state,r.model.name,r.model.source,r.finished]),health.children.map(c=>[c.id,c.state,c.model,c.label]),Math.floor((Date.now()+skew)/30000),openRequest()?.request]);
+  const key=JSON.stringify([sessionTodos,chain.root,list.length,list.map(c=>c.latest.state),label,stages.map(s=>[s.status,s.attempts,s.agent]),position,options,point&&[point.step,point.message?.detail],ev.files.length,ev.checks,next,JSON.stringify(snapFor(chain)),t.note,state?.active?.phase,state?.active?.stepStarted,state?.active?.pausing,line,chain.messages.length,Object.values(state?.agents||{}),JSON.stringify(state?.providerLimits||{}),t.claudeModel,t.codexModel,state?.settings?.claudeModel,state?.settings?.codexModel,state?.settings?.autoResume,JSON.stringify([t.wait,t.waitStatus]),JSON.stringify(state?.active?.lanes||null),JSON.stringify(pairRecords),permissionsHTML(),health.h,health.runs.map(r=>[r.state,r.model.name,r.model.source,r.finished]),health.children.map(c=>[c.id,c.state,c.model,c.label]),Math.floor((Date.now()+skew)/30000),openRequest()?.request]);
   card.hidden=false;
   const contextKey=JSON.stringify(agentContext());
   if(card.dataset.key===key&&card.dataset.contextKey===contextKey)return;card.dataset.key=key;card.dataset.contextKey=contextKey;
@@ -1090,7 +1117,7 @@ function taskCard(){
   const verify=['done','blocked'].includes(t.state)&&chain.mode!=='explore'&&routes[chain.mode].stages.some(s=>s.deliverable==='result')?'<div class="verify"><span class="evlabel">'+(chain.mode==='pair'?'Relay Check · this attempt':'Verification')+'</span>'+verdictHTML(chain)+verificationHTML(ev,chain.mode==='pair'?'Earlier evidence remains in saved stage outputs.':'The result is agent-reported.')+'</div>':'';
   rememberSideLogs();
   details.innerHTML='<div class="tchead"><span class="pill '+tone+'">'+esc(tone==='choose'?'Choose a direction':label)+'</span><strong>'+esc(routes[chain.mode]?.label||chain.mode)+'</strong><span class="muted">'+esc(accessLabels[chain.access]||'')+'</span>'+taskModelsHTML(chain)+meta+'</div>'+
-    '<p class="goal full">'+esc(chain.text)+'</p>'+permissionsHTML()+healthHTML(health,healthOpen)+(line?'<p class="tsummary">'+esc(line)+'</p>':'')+(t.note&&t.state!=='paused'?'<p class="limitnote">'+esc(t.note)+'</p>':'')+'<ol class="strip">'+strip+'</ol>'+(running?'<div class="activityslot" data-activity="task"></div>':'')+briefHTML(chain)+decisionHTML(chain)+(actions?'<div class="tcactions">'+actions+'</div>':'')+verify+pairHTML(chain,running)+changesRow(chain,running);
+    '<p class="goal full">'+esc(chain.text)+'</p>'+permissionsHTML()+healthHTML(health,healthOpen)+todosHTML(running,chain)+(line?'<p class="tsummary">'+esc(line)+'</p>':'')+(t.note&&t.state!=='paused'?'<p class="limitnote">'+esc(t.note)+'</p>':'')+'<ol class="strip">'+strip+'</ol>'+(running?'<div class="activityslot" data-activity="task"></div>':'')+briefHTML(chain)+decisionHTML(chain)+(actions?'<div class="tcactions">'+actions+'</div>':'')+verify+pairHTML(chain,running)+changesRow(chain,running);
   details.insertAdjacentHTML('beforeend',agentContextHTML(agentContext()));
   if(wasOpen)details.querySelector('[data-decision-rec]')?.setAttribute('open','');
   if(briefOpen)details.querySelector('[data-brief-rec]')?.setAttribute('open','');
@@ -1263,6 +1290,7 @@ function readCurrent(req){
 function saveQuestionDraftSoon(req){
   clearTimeout(wiz.timer);
   const request=req.request,draft={answers:wiz.answers,step:wiz.step};
+  if(onPhone){store.set('relay.question.'+projectId+'.'+request,JSON.stringify(draft));return;}
   wiz.timer=setTimeout(()=>api('questions',{request,action:'draft',draft}).catch(()=>{}),600);
 }
 function questionCard(force=false){
@@ -1272,7 +1300,9 @@ function questionCard(force=false){
   if(wiz.request!==req.request){
     arrived=true;
     clearTimeout(wiz.timer);
-    Object.assign(wiz,{request:req.request,answers:structuredClone(req.draft?.answers||{}),step:Math.min(req.draft?.step||0,req.questions.length),error:'',busy:false,useModel:false,model:''});
+    let draft=req.draft;
+    if(onPhone){try{draft=JSON.parse(store.get('relay.question.'+projectId+'.'+req.request)||'{}');}catch{draft={};}}
+    Object.assign(wiz,{request:req.request,answers:structuredClone(draft?.answers||{}),step:Math.min(draft?.step||0,req.questions.length),error:'',busy:false,useModel:false,model:''});
     const owner=tasks.find(t=>t.id===req.task),setting=state?.settings?.[modelKeyOf(req.agent)]||'';
     if(setting&&setting!==(owner?.[modelKeyOf(req.agent)]||''))wiz.model=setting;
   }
@@ -1319,6 +1349,7 @@ function flushQuestionDraft(){
   const req=openRequest();
   if(!req||wiz.request!==req.request)return;
   readCurrent(req);clearTimeout(wiz.timer);
+  if(onPhone){saveQuestionDraftSoon(req);return;}
   api('questions',{request:req.request,action:'draft',draft:{answers:wiz.answers,step:wiz.step}}).catch(()=>{});
 }
 $('#questioncard').addEventListener('input',e=>{
@@ -1691,11 +1722,20 @@ function reveal(messageId){
   entry.el.scrollIntoView({block:'start',behavior:reduced.matches?'auto':'smooth'});
   entry.el.classList.remove('flash');void entry.el.offsetWidth;entry.el.classList.add('flash');
 }
+$('#taskdetails').addEventListener('change',async event=>{
+  const input=event.target.closest('[data-todo-id]');if(!input)return;
+  input.disabled=true;
+  try{await api('todos',{session:id,agent:input.dataset.todoAgent,id:input.dataset.todoId,status:input.checked?'done':'pending'});await refresh();}
+  catch(error){input.checked=!input.checked;alertMsg(error.message);}
+  finally{input.disabled=false;}
+});
 // Select text in a message to quote it in your reply or save it as a project decision.
 // Selecting never sends anything: Quote only adds the passage to the composer.
 const selTools=$('#selectionTools'),selBtn=$('#selectionDecision'),quoteBtn=$('#selectionQuote');
-let selected=null;
-document.addEventListener('selectionchange',()=>{
+let selected=null,selectionAction=false;
+document.body.append(selTools);
+function updateSelection(){
+  if(selectionAction)return;
   const s=getSelection(),raw=s?.toString()||'',text=raw.trim();
   const range=s?.rangeCount?s.getRangeAt(0):null;
   const start=range&&(range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement);
@@ -1711,12 +1751,18 @@ document.addEventListener('selectionchange',()=>{
   }
   selected={raw,text,start:offset,message:m?.id??null,author:m?.author||'',stage:m?.stage==='Direction'?'Follow-up':m?.stage||''};
   selBtn.hidden=!state?.decisions||text.length>400;
-  const rect=range.getBoundingClientRect(),box=$('.feedwrap').getBoundingClientRect();
-  selTools.style.left=Math.max(8,Math.min(box.width-250,rect.left-box.left))+'px';
-  selTools.style.top=Math.max(4,rect.top-box.top-40)+'px';
+  const rect=range.getBoundingClientRect();
   selTools.hidden=false;
-});
+  selTools.style.left=Math.max(8,Math.min(innerWidth-selTools.offsetWidth-8,rect.left))+'px';
+  selTools.style.top=Math.max(8,Math.min(innerHeight-selTools.offsetHeight-8,rect.top-selTools.offsetHeight-8))+'px';
+}
+document.addEventListener('selectionchange',updateSelection);
+selTools.addEventListener('pointerdown',e=>{selectionAction=true;e.preventDefault();});
 selTools.addEventListener('mousedown',e=>e.preventDefault());
+document.addEventListener('pointerup',()=>setTimeout(()=>{selectionAction=false;},0));
+document.addEventListener('pointercancel',()=>{selectionAction=false;});
+$('#feed').addEventListener('scroll',updateSelection,{passive:true});
+window.addEventListener('resize',updateSelection);
 quoteBtn.onclick=()=>{
   if(!selected)return;
   setQuotes(addQuote(quotes,makeQuote({...selected,text:selected.raw})));
@@ -2098,7 +2144,7 @@ document.addEventListener('scroll',e=>{if(sessionMenuTarget&&!$('#sessionActions
 $('#sessionActions').onkeydown=e=>{
   if(e.key==='Escape'||e.key==='Tab'){if(e.key==='Escape')e.preventDefault();closeSessionMenu(true);return;}
   if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;e.preventDefault();
-  const items=[...$('#sessionActions').querySelectorAll('button')],i=items.indexOf(document.activeElement);
+  const items=[...$('#sessionActions').querySelectorAll('button')].filter(b=>!b.hidden),i=items.indexOf(document.activeElement);
   items[e.key==='Home'?0:e.key==='End'?items.length-1:(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();
 };
 function sessionHasWork(s){
@@ -2107,6 +2153,7 @@ function sessionHasWork(s){
 }
 function requestSessionAction(session,action){
   if(pending||sessionActionBusy||!session)return;
+  if(action==='rename'){nameManager.renameSession(session);return;}
   if(session.id===id&&attach.uploading){toast('Wait for attachments to finish uploading before clearing this session.');return;}
   sessionAction={session,action};
   if(action==='restore'||(action==='archive'&&!sessionHasWork(session))){performSessionAction();return;}
@@ -2206,8 +2253,9 @@ function attention(){
     chime(now);
     if(notifyOn()&&(document.hidden||!document.hasFocus())){
       try{
-        const n=new Notification('Relay · '+s.title,{body:'The team '+attentionText[now]+'.',icon:'/icon.svg',tag:'relay-'+s.id});
-        n.onclick=()=>{window.focus();openSession(s.id);n.close();};
+        const n=new Notification('Relay · '+s.title,{body:state.project.name+' \u00b7 '+attentionText[now]+'. '+({asking:'Open to answer the questions.',error:'Open Task details to retry.',blocked:'Open to review the requested changes.',done:'Open to review the result.'}[now]||'Open Task details for the next step.'),icon:'/icon.svg',tag:'relay-'+s.id});
+        const notificationProject=state.project.id;
+        n.onclick=()=>{window.focus();switchProject(notificationProject,s.id);n.close();};
       }catch{}
     }
   }
@@ -2353,12 +2401,14 @@ async function refresh(){
         if(!data.partial){controlRecords=data.controls||[];historyBefore=data.history?.before;historyMore=!!data.history?.hasOlder;historyOwner=wanted;}
         else controlRecords=mergeMessages(controlRecords,data.controls||[]);
         if(Object.hasOwn(data,'team'))sessionTeam=data.team;
+        sessionTodos=data.todos||[];
         tasks=data.tasks;snaps=data.snapshots||[];questionReqs=data.questions||[];childRecords=data.children||[];pairRecords=data.pairWork||[];permissionRecords=data.permissions||[];
         syncedId=data.now?wanted:'';syncedSince=data.now?Math.max(1,data.now-3000):0;
       }
     }
     const anchor=followNext?null:readingAnchor();
     render();
+    if(first)desktopProjects.check();
     if(anchor)restoreAnchor(anchor);
     if(page==='sessions'&&showArchived)loadArchives();
     if(first&&!id&&store.get(teamDraftKey())===null)openTeamSetup();
@@ -2373,7 +2423,7 @@ async function refresh(){
   }catch(e){
     if(!state&&projectId&&e.status===404){alertMsg('Project not found. Choose a valid project URL.');return false;}
     if(restarting&&Date.now()-restarting<30000){$('#online').textContent='Restarting…';return false;}
-    $('#online').textContent='Disconnected';alertMsg('Could not reach Relay. '+e.message);$('#alert').dataset.offline='1';
+    $('#online').textContent=e.status===401?'Pairing needed':'Reconnecting…';alertMsg(e.status===401?e.message:onPhone?'Reconnecting to your PC… Your unsent text is saved in this browser. Keep the PC awake and on the same Wi-Fi.': 'Could not reach Relay. '+e.message);$('#alert').dataset.offline='1';
     return false;
   }
   finally{
@@ -2391,12 +2441,24 @@ async function deliver({text,attachments,quoted,ask=null}){
   const sendText=quoteText(quoted,agentName)+body;
   const payload=ask?{id,text:sendText,mode:ask,access:'read',side:true,attachments}:target?{id,task:target.latest.id,text:sendText,attachments}:{id,text:sendText,mode:mention||modeSelect.value,access:accessSelect.value,attachments};
   if(!id&&!ask&&!target)payload.team=newSessionTeam();
-  const signature=JSON.stringify([projectId,target?'direction':'run',payload]);
-  if(submission?.signature!==signature)submission={signature,key:newKey()};
-  const data=await api(target?'direction':'run',{...payload,requestKey:submission.key});
-  if(payload.team)store.set(teamDraftKey(),null);
+  const signature=JSON.stringify([projectId,id,text,attachments,quoted,ask]);
+  const attemptKey='relay.submission.'+projectId+'.'+(id||'new');
+  if(submission?.signature!==signature){try{submission=JSON.parse(store.get(attemptKey)||'null');}catch{}}
+  if(submission?.signature!==signature)submission={signature,key:newKey(),endpoint:target?'direction':'run',payload};
+  store.set(attemptKey,JSON.stringify(submission));
+  const attempt=submission;
+  let data;
+  try{data=await api(attempt.endpoint,{...attempt.payload,requestKey:attempt.key});}
+  catch(error){
+    // An acknowledged rejection can be edited/retried against the current task.
+    // An uncertain network outcome must retain both the target and submission ID.
+    if([400,404,409,413,415].includes(error.status)){submission=null;store.set(attemptKey,null);}
+    throw error;
+  }
+  if(attempt.payload.team)store.set(teamDraftKey(),null);
+  store.set(attemptKey,null);
   submission=null;
-  return {direction:!!target||!!ask,session:data.session};
+  return {direction:attempt.endpoint==='direction'||!!ask,session:data.session};
 }
 $('#composer').onsubmit=async e=>{
   e.preventDefault();if(pending||sessionActionBusy||!state)return;const input=$('#prompt'),draft=input.value,text=draft.trim();
@@ -2480,7 +2542,7 @@ const news={key:'2026-12-04-shared-folder',items:[
   pending:document.documentElement.dataset.profile==='desktop'?'Desktop preview: agent setup and clean-machine installation checks remain in progress.':'PhoneBox import and physical-phone checks remain pending. Dots live transmission stays disabled until its account, transport and exact scope are verified and approved.'};
 function newsBar(){
   const bar=$('#newsbar');
-  if(store.get('relay.news')===news.key){bar.hidden=true;return;}
+  if(onPhone||store.get('relay.news')===news.key){bar.hidden=true;return;}
   $('#newsText').innerHTML='<b>New in Relay</b><ul>'+news.items.map(([k,v])=>'<li><b>'+esc(k)+'</b> '+esc(v)+'</li>').join('')+'</ul><p class="muted small">'+esc(news.pending)+' <button type="button" class="linkbtn" data-roadmap>Open the roadmap</button></p>';
   bar.hidden=false;
 }
@@ -2533,6 +2595,7 @@ $('#alertTest').onclick=async()=>{
   catch(e){out.textContent=e.message;}finally{$('#alertTest').disabled=false;}
 };
 const desktopSetup=createDesktopSetup({api,project:()=>projectId,rediscover:loadAgentSetup});
+const phoneSettings=createPhoneSettings({api});
 let agentSetupGeneration=0;
 function renderAgentGuide(el,guide){
   let details=el.querySelector('.agent-guide');
@@ -2612,7 +2675,7 @@ function settings(){
   $('#notify').parentElement.title=$('#notify').disabled?'Notifications are blocked or unsupported in this browser.':'';
   $('#rates').innerHTML=['codex','claude'].map(k=>'<h3>'+people[k].name+'</h3><div class="rategrid">'+rateKeys.map((key,i)=>'<label>'+['Input','Cache read','Cache write','Output'][i]+'<input type="number" min="0" max="100000" step="any" id="rate-'+k+'-'+key+'" placeholder="Unset" value="'+esc(state.settings.rates[k]?.[key]??'')+'"></label>').join('')+'</div>').join('');
   $('#settings').showModal();
-  loadAgentSetup();
+  if(!onPhone){loadAgentSetup();phoneSettings.refresh(true);}
 }
 for(const b of all('.settingsBtn'))b.onclick=settings;
 $('#close').onclick=()=>$('#settings').close();
@@ -2709,3 +2772,4 @@ navigate(['analytics','sessions','search'].includes(location.hash.slice(1))?loca
 let hiddenTicks=0;
 setInterval(()=>{if(!document.hidden){refresh();return;}if((notifyOn()||store.get('relay.chime')==='1')&&++hiddenTicks%4===0)refresh();},1500);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+window.addEventListener('online',()=>refresh());

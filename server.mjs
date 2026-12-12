@@ -22,6 +22,7 @@ import { createSnapshots, measure, limits as snapshotLimits } from './snapshots.
 import { detectProfile } from './project-profile.mjs';
 import { listClaudeSessions, copyClaudeSession } from './claude-sessions.mjs';
 import { sendAlert, alertFor, alertSettings, checkAlertSettings } from './alerts.mjs';
+import {createPhoneAccess,isPhoneRequest,phoneRouteAllowed} from './phone.mjs';
 import { conversationMarkdown, conversationZip, fileName } from './export.mjs';
 
 import { runTask, applyTeamSetup } from './handoff.mjs';
@@ -35,9 +36,9 @@ import { waitStatus, resumeAfterResets } from './provider-limits.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const desktopHost = process.env.RELAY_DESKTOP_HOST === '1';
+let choosingFolder=false;
 // Optional browser-only dependencies are absent from the desktop package.
-const browserModules={phone:'./phone.mjs',phonebox:'./integrations/phonebox/push.mjs',dots:'./dots-export.mjs',scope:'./integrations/dots/live-scope.mjs'};
-const startPhone=desktopHost?null:(await import(browserModules.phone)).startPhone;
+const browserModules={phonebox:'./integrations/phonebox/push.mjs',dots:'./dots-export.mjs',scope:'./integrations/dots/live-scope.mjs'};
 const agentLauncher=desktopHost?createAgentLauncher():null;
 const desktopState = desktopHost ? openDesktopState(process.env.RELAY_DATA_DIR) : null;
 let port = Number(process.env.RELAY_PORT || 4317);
@@ -196,7 +197,8 @@ function usesCopies(task){
 }
 const copiesMessage='This Build together task was started when the agents worked in separate Git copies. Relay no longer uses copies (both agents now work directly in your folder), so it can’t continue. Start a new task with the same request. You can still remove its copies in Details → Separate copies → Discard.';
 function currentSettings(){
-  return {codexModel:defaultCodexModel,claudeModel:'',codexThreadResume:false,...defaultTimeouts,...store.settings()};
+  const saved=store.settings();
+  return {codexThreadResume:false,...defaultTimeouts,...saved,codexModel:saved.codexModel?.trim()||defaultCodexModel,claudeModel:saved.claudeModel?.trim()||'sonnet'};
 }
 // Settings → Long-running tasks: minutes without progress events before Relay stops a run.
 function minutesSetting(value,fallback,label){
@@ -246,14 +248,14 @@ const tokens=n=>new Intl.NumberFormat('en-US').format(Math.round(n));
 let warnedDay='';
 function phoneLink(job){
   if(!phone?.listening)return undefined;
-  const address=store.phonePairing()?.address;
-  return address?'http://'+address+':'+port+'/?project='+encodeURIComponent(job.projectId)+'&session='+encodeURIComponent(job.session):undefined;
+  return phone.url+'/?project='+encodeURIComponent(job.projectId)+'&session='+encodeURIComponent(job.session);
 }
 function alertJob(job,event,detail){
   const settings=alertSettings(currentSettings().alerts);
   if(!settings.topic)return;
   const project=store.project(job.projectId),session=store.session(job.session);
-  sendAlert(settings,{...alertFor(event,{project:project?.name,session:session?.title,detail,details:settings.details}),click:phoneLink(job)})
+  sendAlert(settings,{...alertFor(event,{project:project?.name,session:session?.title,detail,details:settings.details,
+    agent:job.agent==='codex'?'Codex':job.agent==='claude'?'Claude Code':undefined,stage:routes[job.mode]?.stages[job.step]?.stage}),click:phoneLink(job)})
     .catch(error=>console.error('Phone alert:',error.message));
 }
 // Called between stages. Returns {pause, note} when the task should stop for the user.
@@ -337,7 +339,7 @@ function claudeInfo(id){
   return c?{sourceId:c.source_id,sourceFolder:c.source_folder,nativeId:c.native_id,ready:!!c.ready,size:c.size}:null;
 }
 function withClaude(s){return {...s,claude:claudeInfo(s.id)};}
-async function snapshot(project) {
+async function snapshot(project,remote=false) {
   // This project runs at most one task; other projects' tasks may run next to it.
   const active=queue.forProject(project.id);
   const own=!!active;
@@ -347,7 +349,7 @@ async function snapshot(project) {
   const sides=runningList().filter(r=>r.project===project.id&&r.side).map(r=>{const j=queue.find(r.task);return {...r,activity:(j?.activity||[]).slice(-50),lastEvent:j?.lastEvent??null};});
   const elsewhere=others[0]||null;
   const changed=changedSource();
-  return {app:'Relay', appProfile:desktopHost?'desktop':'browser', token, boot, update:changed.length?{files:changed.slice(0,12),count:changed.length}:null, project,projects:store.projects(),settings:currentSettings(), sessions:store.sessions(project.id).map(withClaude),busyElsewhere:others.length>0,
+  return {app:'Relay', appProfile:remote?'phone':desktopHost?'desktop':'browser', capabilities:{phone:remote,native:desktopHost&&!remote,managePhone:!remote}, token, boot, update:changed.length?{files:changed.slice(0,12),count:changed.length}:null, project,projects:store.projects(),settings:currentSettings(), sessions:store.sessions(project.id).map(withClaude),busyElsewhere:others.length>0,
     elsewhere:elsewhere?{project:elsewhere.project,name:elsewhere.name,session:elsewhere.session}:null,
     // Every running task in other projects, how many may run at once, and the restart hold.
     running:others,slots:{limit:taskSlots(),used:queue.running.length,concurrency:concurrencySetting(currentSettings()),dailyLimit:dailyLimitSet(currentSettings())},
@@ -434,11 +436,13 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Cross-Origin-Resource-Policy','same-origin');
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
   try {
-    if(!hosts.has(req.headers.host)) throw issue(403,'Local access only.');
+    const remote=isPhoneRequest(req);
+    if(!remote&&!hosts.has(req.headers.host)) throw issue(403,'Local access only.');
     if(req.headers.origin && req.headers.origin!=='http://'+req.headers.host) throw issue(403,'Origin rejected.');
     const url=new URL(req.url,base);
     const name=url.pathname;
-    if(desktopHost && (name==='/phone' || name==='/api/dots-preview' || name==='/api/dots-scope' || name.startsWith('/studio-widget')))
+    if(remote&&!phoneRouteAllowed(req.method,name))throw issue(403,'This action is available only on the PC.');
+    if(desktopHost && (name==='/api/dots-preview' || name==='/api/dots-scope' || name.startsWith('/studio-widget')))
       throw issue(404,'This feature is not included in Relay Desktop.');
     if(req.method==='GET' && name==='/phone' && req.socket.localAddress==='127.0.0.1'){
       if(!phone?.listening)throw issue(404,'Phone access is not enabled.');
@@ -450,8 +454,9 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='GET' && assets.has(name)) {
       const {type, data} = assets.get(name);
-      res.writeHead(200, {'Content-Type':type}); res.end(data); return;
+      res.writeHead(200, {'Content-Type':type}); res.end(remote&&name==='/'?data.toString().replace(/<html lang="en"[^>]*>/,'<html lang="en" data-profile="phone">'):data); return;
     }
+    if(req.method==='GET'&&name==='/api/phone-access')return send(200,phone.status());
     if(req.method==='GET' && name==='/api/agents/actions'){
       if(!desktopHost)throw issue(404,'Desktop only.');
       return send(200,{actions:agentLauncher.list()});
@@ -460,9 +465,11 @@ const server=http.createServer(async(req,res)=>{
       if(!desktopHost)throw issue(404,'Desktop only.');
       return send(200,{token,entries:desktopState.read()});
     }
+    const relayImport=/^\/api\/projects\/([^/]+)\/relay-import$/.exec(name);
+    if(req.method==='GET' && relayImport)return send(200,store.relayImportInfo(selectedProject(decodeURIComponent(relayImport[1]))));
     if(req.method==='GET' && name==='/api/agents/setup')return send(200,{agents:agentInventory().map(row=>({...row,guide:agentGuide(row.agent)}))});
     if(req.method==='GET' && name==='/api/studio-instance') return send(200,{boot});
-    if(req.method==='GET' && name==='/api/state') return send(200,await snapshot(url.searchParams.has('project')?selectedProject(url.searchParams.get('project')):store.defaultProject));
+    if(req.method==='GET' && name==='/api/state') return send(200,await snapshot(url.searchParams.has('project')?selectedProject(url.searchParams.get('project')):store.defaultProject,remote));
     // A local preview only: no external recipient, credentials, subscription or background push.
     // With no project given it uses the default project, like /api/state; an unknown project is a 404.
     if(req.method==='GET' && name==='/api/dots-preview'){
@@ -504,7 +511,7 @@ const server=http.createServer(async(req,res)=>{
       const limits=store.providerLimits();
       // A task waiting for a usage limit carries whether that reset has arrived (the notice on the task bar).
       const tasks=store.tasks(id).map(t=>t.state==='waiting_limit'?{...t,waitStatus:waitStatus(t.wait,limits,now)}:t);
-      return send(200,{archived:!!store.session(id).archived,claude:claudeInfo(id),team:store.sessionTeam(id),agentThreads:store.agentThreads(id),messages:history?.messages||store.messages(id,since,paged?from:0),...(history?{history:{hasOlder:history.hasOlder,before:history.before}}:{}),...(paged?{controls:store.messageControls(id,since)}:{}),tasks,snapshots:store.snapshotSummary(id),questions:store.questionsFor(id),children:store.childRuns(id),pairWork:store.pairWorkFor(id).map(pairView),
+      return send(200,{archived:!!store.session(id).archived,claude:claudeInfo(id),team:store.sessionTeam(id),todos:store.sessionTodos(id),agentThreads:store.agentThreads(id),messages:history?.messages||store.messages(id,since,paged?from:0),...(history?{history:{hasOlder:history.hasOlder,before:history.before}}:{}),...(paged?{controls:store.messageControls(id,since)}:{}),tasks,snapshots:store.snapshotSummary(id),questions:store.questionsFor(id),children:store.childRuns(id),pairWork:store.pairWorkFor(id).map(pairView),
         // This conversation's permission requests (pending and answered), oldest first; each names its message.
         permissions:store.permissionsFor(id).map(r=>publicRecord(permissions.pending(p=>p.id===r.id)[0]||r)),now,partial:since>0});
     }
@@ -648,6 +655,7 @@ const server=http.createServer(async(req,res)=>{
       return send(201,await saveAttachment(folderPath(project.folder),url.searchParams.get('name')||'file',req,req.headers['content-length']));
     }
     const data=await body(req);
+    if(name==='/api/phone-access')return send(200,await phone.change(data));
     if(name==='/api/agents/action'){
       if(!desktopHost)throw issue(404,'Desktop only.');
       if(data.cancel)return send(200,await agentLauncher.cancel(data.cancel));
@@ -663,6 +671,19 @@ const server=http.createServer(async(req,res)=>{
       if(data.preview)return send(200,{file,cwd,args,confirmation});
       if(data.confirmation!==confirmation)throw issue(409,'Application changed. Review it again.');
       return send(202,await process.relayOpenApplication({file,cwd,args}));
+    }
+    if(relayImport){
+      const project=selectedProject(decodeURIComponent(relayImport[1]));
+      return send(200,data.preview===true?store.relayImportInfo(project,data.sourceFolder):store.importRelay(project,data.sourceFolder));
+    }
+    if(name==='/api/desktop/choose-folder'){
+      // The native dialog is opened by the Rust host; the page never gets native access.
+      if(!desktopHost||!process.relayChooseFolder)throw issue(404,'Desktop only.');
+      if(choosingFolder)throw issue(409,'A folder dialog is already open.');
+      choosingFolder=true;
+      try{return send(200,{folder:await process.relayChooseFolder()});}
+      catch(error){throw issue(500,error.message||'Relay could not open the folder dialog.');}
+      finally{choosingFolder=false;}
     }
     if(name==='/api/desktop/close'){
       if(!desktopHost)throw issue(404,'Desktop only.');
@@ -733,6 +754,12 @@ const server=http.createServer(async(req,res)=>{
       const result=store.archiveSession(project.id,sessionId,data.archived);
       return send(200,{ok:true,archived:data.archived,stopped:stopped+result.stopped});
     }
+    if(name==='/api/session/rename'){
+      // Archived sessions can be renamed too. The new title is kept: nothing renames a session afterwards.
+      const project=selectedProject(data.project);
+      const sessionId=projectSession(typeof data.session==='string'?data.session:'',project).id;
+      return send(200,{ok:true,title:store.renameSession(project.id,sessionId,data.title)});
+    }
     if(name==='/api/session/delete'){
       // Delete a session, its side chats and everything recorded for them. Project files are never touched;
       // today's spend keeps the session's usage. Its running task is stopped first.
@@ -743,6 +770,11 @@ const server=http.createServer(async(req,res)=>{
       // Relay's own saved copies of attached Claude sessions (never the original in Claude's folder).
       for(const file of result.archives)await fs.promises.unlink(file).catch(()=>{});
       return send(200,{ok:true,stopped:stopped+result.stopped});
+    }
+    if(name==='/api/todos'){
+      const project=selectedProject(data.project);
+      const sessionId=projectSession(typeof data.session==='string'?data.session:'',project).id;
+      return send(200,{todos:store.updateTodo(sessionId,data)});
     }
     if(name==='/api/team'){
       // Team setup for an existing session: roles reach the agents on their next turn; a changed model
@@ -915,6 +947,25 @@ const server=http.createServer(async(req,res)=>{
       send(202,{ok:true});
       restart();
       return;
+    }
+    if(name==='/api/projects/rename'){
+      // Changes only the name shown in Relay; the folder stays the same.
+      const project=selectedProject(data.project);
+      return send(200,{project:store.renameProject(project.id,data.name)});
+    }
+    if(name==='/api/projects/delete'){
+      // Removes the project and its conversations from Relay. Files in the project folder are never touched.
+      // Refused while one of its tasks runs; queued and waiting work is cancelled by the delete.
+      const project=selectedProject(data.project);
+      if(queue.running.some(j=>j.projectId===project.id))throw issue(409,'A task in this project is running. Stop it first, or delete the project when it finishes.');
+      const result=store.deleteProject(project.id);
+      // Relay's own copies kept in its data folder (never anything in the project folder).
+      for(const file of result.archives)await fs.promises.unlink(file).catch(()=>{});
+      for(const file of result.files.preferred)await fs.promises.rm(path.join(preferredDir,file),{force:true}).catch(()=>{});
+      for(const file of result.files.references)await fs.promises.rm(path.join(referencesDir,file),{force:true}).catch(()=>{});
+      // The folder may be gone already; deleting the project must still work.
+      try{measured.delete(folderPath(project.folder));}catch{}
+      return send(200,{ok:true,sessions:result.sessions,project:result.project});
     }
     if(name==='/api/projects'){
       const name=typeof data.name==='string'?data.name.trim():'';
@@ -1137,12 +1188,8 @@ server.listen(port,'127.0.0.1',()=>{
     widget.unref();
   }
   const phoneAddress=process.argv.find(arg=>arg.startsWith('--phone='))?.slice(8)??store.phonePairing()?.address;
-  if(!desktopHost && phoneAddress){
-    try{
-      phone=startPhone(phoneAddress,port,(req,res)=>server.emit('request',req,res),store);
-      hosts.add(phoneAddress+':'+port);
-    }catch(e){console.error('Phone access:',e.message);}
-  }
+  phone=createPhoneAccess(store,(req,res)=>server.emit('request',req,res),desktopHost?{}:{legacyAddress:phoneAddress,legacyPort:port});
+  phone.restore();
   if(desktopHost)process.emit('relay:ready',{port,url:base,boot});
   else if(process.argv.includes('--open'))openBrowser();
 });

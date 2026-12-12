@@ -38,7 +38,7 @@ export async function sendAlert(settings, {event, title, body, click, tags = []}
 }
 
 // What an alert says for each way a task can end.
-export function alertFor(event, {project, session, detail, details}) {
+export function alertFor(event, {project, session, detail, details, agent, stage}) {
   const name = details && session ? '“' + session + '”' : 'A task';
   const where = details && project ? ' in ' + project : '';
   const text = {
@@ -49,5 +49,8 @@ export function alertFor(event, {project, session, detail, details}) {
     limit: [(detail || 'A spending limit was reached.') + (details && session ? ' (' + session + ')' : ''), 'Relay: spending limit', ['moneybag']],
   }[event];
   // Questions use the "needs my decision" switch in Settings.
-  return {event: event === 'asking' ? 'blocked' : event, body: text[0], title: text[1], tags: text[2]};
+  const context=[agent,stage].filter(Boolean).join(' · ');
+  const extra=details&&detail&&event!=='limit'?' '+String(detail).slice(0,240):'';
+  return {event: event === 'asking' ? 'blocked' : event, body: (context?context+': ':'')+text[0]+extra,
+    title: details&&project?text[1]+' · '+project:text[1], tags: text[2]};
 }

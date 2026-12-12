@@ -81,7 +81,7 @@ export async function runCollaboration(store, job, adapters, runTurn) {
     const interrupted = lineage().findLast(m => m.author === provider && m.state === 'interrupted');
     const lane = {...job, agent:provider, ctrl, parentSignal:job.ctrl.signal, collaborationTurn:true,
       start_step:state.phase, override:{step:state.phase, agent:provider}, turnInstruction:collaborationInstruction(state.phase, provider, state),
-      turnNote:'Work already performed, including interrupted turns, stays on disk. Inspect it before continuing. Latest peer findings and direction take priority over the original plan.'+
+      turnNote:'Continue from the current files and latest peer findings. Check relevant existing work quietly; do not announce a routine interruption audit or repeat a generic catch-up opener. Report concrete findings and the next useful action.'+
         (interrupted?'\nLast interrupted output (may describe incomplete work):\n'+interrupted.text.slice(-6000)+'\nRecorded files: '+(interrupted.files||[]).join(', '):''),
       state:'running', started:Date.now(), activity:[], onProgress:progress};
     job.lanes[provider] = lane;

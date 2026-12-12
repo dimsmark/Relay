@@ -1,5 +1,10 @@
 *{box-sizing:border-box}
 html[data-profile="desktop"] [data-browser-only]{display:none!important}
+html[data-profile="phone"] :is([data-browser-only],#agentSetup,#phoneAccess,#continueClaude,#updatebar){display:none!important}
+#phoneAccess [data-phone-qr]{width:240px;max-width:100%;margin:14px auto;background:white;line-height:0}
+#phoneAccess [data-phone-qr] svg{width:100%;height:auto}
+#phoneAccess [data-phone-link]{width:100%;min-width:0;box-sizing:border-box}
+html[data-profile="phone"] :is(input,textarea,select){font-size:16px}
 :root{color-scheme:dark;--bg:#151418;--bg2:#19181d;--panel:#1f1e24;--panel2:#25232b;--edge:#2f2d36;--edge2:#3d3a46;--text:#f3f1f6;--muted:#aaa5b3;--dim:#86828f;--accent:#bda5fa;--accent2:#d2baff;--mint:#8ed5ae;--apricot:#f3ab81;--danger:#f5a593;--mono:"Cascadia Mono",Consolas,monospace;--side:340px;--nav:228px;font:15px/1.5 "Inter","Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
 body{margin:0;height:100vh;height:100dvh;overflow:hidden}
 button,select,input,textarea{font:inherit}button,select,summary{cursor:pointer}button{color:inherit}
@@ -507,6 +512,11 @@ dialog.viewer[open]{display:flex}
 .hit mark{background:#5b4a1e;color:#ffe9b0;border-radius:2px;padding:0 1px}
 .chip.near{border-color:#7a5a3c;color:#ffd6aa}.chip.over{border-color:#6b4740;background:#3a2826;color:#ffc4b5}
 .inlinefield{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.inlinefield input{flex:1;min-width:0}
+.relay-import{display:flex;align-items:flex-start;gap:16px;margin:10px 18px 0;padding:14px 16px;flex:none;max-height:35dvh;overflow:auto;border:1px solid var(--edge2);border-radius:10px;background:var(--panel,#242129);font-size:.85rem}
+.relay-import>div{flex:1;min-width:0}.relay-import p{margin:6px 0;line-height:1.5}.relay-import summary{cursor:pointer}.relay-import button{flex-shrink:0}.relay-import [role=status]:empty{display:none}
+.agent-guide>a{display:inline-block;margin:8px 12px 8px 0}
+#relayImportDialog{width:min(580px,calc(100vw - 24px))}#relayImportDialog p{line-height:1.5;overflow-wrap:anywhere}#relayImportDialog .inlinefield input{width:100%;min-width:150px}#relayImportDialog .send{margin-top:12px;white-space:normal}#relayImportPreview:empty,#relayImportError:empty{display:none}
+@media(max-width:600px){.relay-import{flex-direction:column;gap:8px;margin:8px 10px 0}.relay-import button{max-width:100%;white-space:normal}}
 .checkrow{border:0;padding:0;margin:14px 0 0;display:flex;flex-wrap:wrap;gap:4px 16px}.checkrow legend{font-size:.84rem;margin-bottom:4px;color:var(--text)}
 #settings .checkrow .check{margin:4px 0}
 .difftable td.dl{text-align:left}.difftable tr.dgap td{text-align:center}
@@ -1002,3 +1012,21 @@ body.navcollapsed .navtoggle .ico{transform:rotate(180deg)}
 .history-older{display:block;margin:16px auto;max-width:100%}.history-older[hidden]{display:none}
 .agent-context{margin-top:12px;padding:12px;border:1px solid var(--edge);border-radius:8px;overflow-wrap:anywhere}.agent-context p{margin:6px 0}.agent-context>span{display:block;margin-top:6px}.agent-context button{max-width:100%;white-space:normal}.studio-offline .agent-context{margin:8px 0;text-align:left}
 .wake-controls{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px;border-top:1px solid var(--edge)}.wake-controls [data-wake]{font-size:.75rem;padding:5px 9px}
+
+/* Project actions stay beside the picker, including the compact navigation. */
+.projectcontrol{display:flex;align-items:flex-end;gap:2px;min-width:0}.projectcontrol .projectbox{flex:1;min-width:0}.projectcontrol .pickerwrap{min-width:0}.projectcontrol #projectMore{flex:none;width:30px;height:40px;margin-bottom:1px;font-size:20px}
+.manage-folder{font:12px var(--mono);overflow-wrap:anywhere;margin:12px 0}#manageItemDetail{overflow-wrap:anywhere}#manageItem{box-sizing:border-box}
+@media(min-width:691px) and (max-width:900px){.projectcontrol{flex-direction:column;align-items:center}}
+@media(min-width:901px){body.navcollapsed .projectcontrol{flex-direction:column;align-items:center}}
+@media(max-width:690px){.projectcontrol{gap:0;align-items:center}.projectcontrol #projectMore{width:26px;height:36px;margin:0}.projectcontrol .projectbox{flex:none}#manageItem{padding:18px}}
+
+/* Keep selection actions above app panels in both the browser and WebView2. */
+.selectiontools{position:fixed;z-index:1200;max-width:calc(100vw - 16px)}
+.party .who{min-width:0}.party .agent-usage{display:block;font-size:.65rem;white-space:normal;line-height:1.4;color:var(--muted)}
+.stage[data-view=compact] .party small.agent-usage{display:block}
+.party .state{flex-shrink:0}
+.session-todos{margin:14px 0;padding:12px;border:1px solid var(--line,#393440);border-radius:8px}
+.session-todos h3{margin:0 0 8px;font-size:.85rem}.session-todos ul{list-style:none;padding:0;margin:8px 0 0}
+.session-todos li{margin:8px 0}.session-todos label{display:flex;gap:8px;align-items:flex-start}.session-todos input{margin-top:3px;accent-color:var(--accent)}
+.session-todos small{display:block;color:var(--muted);font-size:.7rem}.todo-done label>span{text-decoration:line-through;opacity:.65}
+.todo-current{padding:8px;background:#a88bef15;border-left:3px solid var(--accent);line-height:1.5;margin:8px 0}.todo-current b{font-size:.75rem}

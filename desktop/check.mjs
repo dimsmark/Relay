@@ -297,3 +297,20 @@ test('closing during startup cancels promptly and removes owned descendants',{sk
   await until(()=>!alive(pids.worker)&&!alive(pids.backend),'cancelled startup tree terminated');
   const retry=launch(t,f);await retry.ready();
 });
+test('folder dialog requests go through the host: chosen folder, Cancel, no dialog, and authentication', {skip:process.platform!=='win32',timeout:60000},async t=>{
+  // The development host has no window; RELAY_DESKTOP_TEST_FOLDER stands in for the user's answer.
+  const chosen=await fixture(t),host=launch(t,chosen,{env:{RELAY_DESKTOP_TEST_FOLDER:chosen.project}}),ready=await host.ready(),{token}=await state(ready.url);
+  assert.equal((await post(ready.url,'bad','/api/desktop/choose-folder')).status,403);
+  const picked=await post(ready.url,token,'/api/desktop/choose-folder');
+  assert.equal(picked.status,200);
+  assert.equal(await fs.realpath((await picked.json()).folder),await fs.realpath(chosen.project));
+  // Asking twice in a row works: the first request was cleared.
+  assert.equal((await post(ready.url,token,'/api/desktop/choose-folder')).status,200);
+  const cancelled=await fixture(t),second=launch(t,cancelled,{env:{RELAY_DESKTOP_TEST_FOLDER:''}}),secondReady=await second.ready();
+  const none=await post(secondReady.url,(await state(secondReady.url)).token,'/api/desktop/choose-folder');
+  assert.deepEqual([none.status,await none.json()],[200,{folder:null}]);
+  const plain=await fixture(t),third=launch(t,plain),thirdReady=await third.ready();
+  const failed=await post(thirdReady.url,(await state(thirdReady.url)).token,'/api/desktop/choose-folder');
+  assert.equal(failed.status,500);
+  assert.match((await failed.json()).error,/cannot show a folder dialog/);
+});

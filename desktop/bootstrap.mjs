@@ -10,6 +10,13 @@ process.relayOpenApplication=request=>new Promise((resolve,reject)=>{
   pending.set(id,{resolve,reject,timer});
   console.log('RELAY_DESKTOP_OPEN '+JSON.stringify({...request,id}));
 });
+// A native folder dialog shown by the host. No timeout: the user may take as long as they like.
+// Resolves with the chosen folder, or null when the dialog was cancelled.
+process.relayChooseFolder=()=>new Promise((resolve,reject)=>{
+  const id=randomUUID();
+  pending.set(id,{resolve,reject});
+  console.log('RELAY_DESKTOP_FOLDER '+JSON.stringify({id}));
+});
 
 let started = false;
 const input = createInterface({input: process.stdin, crlfDelay: Infinity});
@@ -28,6 +35,9 @@ input.on('line', line => {
   } else if(line.startsWith('RELAY_DESKTOP_OPEN_RESULT ')){
     const result=JSON.parse(line.slice('RELAY_DESKTOP_OPEN_RESULT '.length)),entry=pending.get(result.id);
     if(entry){pending.delete(result.id);clearTimeout(entry.timer);result.error?entry.reject(Error(result.error)):entry.resolve({pid:result.pid});}
+  } else if(line.startsWith('RELAY_DESKTOP_FOLDER_RESULT ')){
+    const result=JSON.parse(line.slice('RELAY_DESKTOP_FOLDER_RESULT '.length)),entry=pending.get(result.id);
+    if(entry){pending.delete(result.id);result.error?entry.reject(Error(result.error)):entry.resolve(typeof result.folder==='string'?result.folder:null);}
   } else if (line === 'shutdown') {
     // The host also enforces a deadline and kills the owned job if graceful exit stalls.
     if (process.listenerCount('SIGTERM')) process.emit('SIGTERM');

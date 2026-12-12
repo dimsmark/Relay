@@ -4,6 +4,8 @@ This inventory includes runtime and build dependencies for the Windows target.
 Unmodified corresponding source is available at each versioned source URL.
 Node and its bundled components: resources/runtime/LICENSE.
 Three.js: resources/app/public/three.LICENSE.txt.
+QR generator: qrcode-generator 1.4.4 (MIT), resources/app/public/qr-code-LICENSE.txt.
+Source: https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js (ES module export added).
 Microsoft WebView2 is a separately licensed Microsoft runtime: https://developer.microsoft.com/en-us/microsoft-edge/webview2/
 
 

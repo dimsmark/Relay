@@ -13,6 +13,7 @@ export function createDesktopSetup({api,project,rediscover}){
   const section=document.createElement('section');section.id='desktopActions';
   section.innerHTML='<h3>Desktop actions</h3><div class="desktop-jobs" role="status"></div><details><summary>Open project in another app</summary><p class="muted small">Choose an editor or app executable. Relay passes the current project folder to it. This app stays open when Relay closes; agent workers still stop with Relay.</p><label class="field">Application path<input class="desktop-program" placeholder="C:\\Path\\Editor.exe" autocomplete="off"></label><button type="button" class="button desktop-open">Review and open…</button><p class="desktop-open-status small" role="status"></p></details>';
   document.getElementById('agentSetup').append(section);
+  const trayHint=document.createElement('p');trayHint.className='muted small';trayHint.textContent='Closing the window keeps Relay and running tasks in the system tray. Use Open Relay to return, or Quit Relay to exit.';section.prepend(trayHint);
   const input=section.querySelector('input');input.value=localStorage.getItem('relay.desktop.editor')||'';
   section.querySelector('.desktop-open').onclick=async()=>{
     const out=section.querySelector('.desktop-open-status');out.textContent='';

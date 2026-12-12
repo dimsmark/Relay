@@ -22,6 +22,16 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Shows a native folder dialog for the backend: the chosen folder, or None when cancelled.
+/// Called on its own thread, so it may block for as long as the dialog is open.
+pub type FolderPicker =
+    Arc<dyn Fn() -> std::result::Result<Option<PathBuf>, String> + Send + Sync>;
+
+#[derive(Deserialize)]
+struct FolderRequest {
+    id: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub node: PathBuf,
@@ -110,6 +120,15 @@ impl Backend {
     }
 
     pub fn start_cancellable(config: &Config, stopping: &AtomicBool) -> Result<Self> {
+        Self::start_hosted(config, stopping, None)
+    }
+
+    /// Like `start_cancellable`, and also answers the backend's folder dialog requests.
+    pub fn start_hosted(
+        config: &Config,
+        stopping: &AtomicBool,
+        folder_picker: Option<FolderPicker>,
+    ) -> Result<Self> {
         if stopping.load(Ordering::SeqCst) {
             return Err("Desktop startup cancelled.".into());
         }
@@ -177,6 +196,36 @@ impl Backend {
                             let _ = stream.flush();
                         }
                     }
+                } else if let Some(json) = line.strip_prefix("RELAY_DESKTOP_FOLDER ") {
+                    // Only the backend this host started can ask; the page has no native access.
+                    let Ok(request) = serde_json::from_str::<FolderRequest>(json) else {
+                        continue;
+                    };
+                    if !accepting.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let (picker, input, accepting) =
+                        (folder_picker.clone(), input.clone(), accepting.clone());
+                    // The dialog blocks until the user answers; keep reading backend output meanwhile.
+                    thread::spawn(move || {
+                        let response = match picker.map(|pick| pick()) {
+                            Some(Ok(folder)) => serde_json::json!({
+                                "id": request.id,
+                                "folder": folder.map(|f| f.to_string_lossy().into_owned()),
+                            }),
+                            Some(Err(error)) => serde_json::json!({"id": request.id, "error": error}),
+                            None => serde_json::json!({
+                                "id": request.id,
+                                "error": "This host cannot show a folder dialog.",
+                            }),
+                        };
+                        if accepting.load(Ordering::SeqCst)
+                            && let Ok(mut stream) = input.lock()
+                        {
+                            let _ = writeln!(stream, "RELAY_DESKTOP_FOLDER_RESULT {response}");
+                            let _ = stream.flush();
+                        }
+                    });
                 } else {
                     eprintln!("{line}");
                 }

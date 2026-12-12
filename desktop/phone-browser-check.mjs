@@ -1,0 +1,114 @@
+// Real Rust host + staged Node/resources, headless Chrome at phone size.
+// Disposable data only; all provider dispatch is held. No real agent runs.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import http from 'node:http';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import {openStore} from '../storage.mjs';
+import {phoneAdapters} from '../phone.mjs';
+import {readQuestions} from '../questions.mjs';
+const root=path.resolve(import.meta.dirname,'..'),out=path.join(import.meta.dirname,'evidence','phone-access');
+const temp=await fs.mkdtemp(path.join(os.tmpdir(),'relay-phone-ui-')),children=[],errors=[],results=[];
+let ws;
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn){for(let i=0;i<150;i++){const value=await fn();if(value)return value;await delay(100);}throw Error('Timed out');}
+function launch(file,args,options={}){const p=spawn(file,args,{cwd:root,windowsHide:true,stdio:'pipe',...options});children.push(p);return p;}
+const check=(name,value)=>{assert.ok(value,name);results.push(name);console.log('PASS '+name);};
+try{
+  await fs.mkdir(out,{recursive:true});
+  const dir=path.join(temp,'project'),dataDir=path.join(temp,'data');await fs.mkdir(dir);
+  const store=openStore(dataDir,dir),project=store.defaultProject.id;
+  const done=store.enqueue({requestKey:'done',projectId:project,text:'Existing desktop conversation',mode:'codex',access:'read',settings:{}});store.claimNext();
+  const m=store.startAgent(done.session,'codex','codex',false,null,'read','Answer',done.task,0);store.finish(m,'done','A saved desktop answer.',null);store.finishTask(done.task,'done');
+  const asking=store.enqueue({requestKey:'asking',projectId:project,text:'Question conversation',mode:'codex',access:'read',settings:{askQuestions:true}});store.claimNext();
+  const qm=store.startAgent(asking.session,'codex','codex',false,null,'read','Answer',asking.task,0);
+  const text='Choose a color.\n```relay-questions\n'+JSON.stringify({questions:[{id:'color',type:'text',text:'Which color?',required:true}]})+'\n```';
+  const request=store.askQuestions({session:asking.session,task:asking.task,step:0,agent:'codex',message:qm,text,questions:readQuestions(text).questions});store.finishTask(asking.task,'asking');store.close();
+  const host=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',path.join(root,'desktop/resources/runtime/node.exe'),'--app-root',path.join(root,'desktop/resources/app'),'--data-dir',dataDir,'--project-dir',dir]);
+  let log='',hostError='';host.stdout.on('data',b=>log+=b);host.stderr.on('data',b=>hostError+=b);
+  const backend=await until(()=>{if(host.exitCode!==null)throw Error(hostError);for(const line of log.split('\n')){try{const event=JSON.parse(line);if(event.event==='ready')return event.backend;}catch{}}});
+  const state=await(await fetch(backend.url+'/api/state')).json();
+  const post=(route,data={})=>fetch(backend.url+'/api/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Token':state.token},body:JSON.stringify({project,...data})});
+  await post('hold',{hold:true});
+  const nic=phoneAdapters()[0];assert.ok(nic,'A private LAN adapter is required for this check');
+  const socket=http.createServer().listen(0,nic.address);await once(socket,'listening');const phonePort=socket.address().port;await new Promise(r=>socket.close(r));
+  const chromeDir=path.join(temp,'chrome');
+  launch(process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',['--headless=new','--remote-debugging-port=0','--user-data-dir='+chromeDir,'--no-first-run','about:blank']);
+  const port=await until(()=>fs.readFile(path.join(chromeDir,'DevToolsActivePort'),'utf8').then(v=>Number(v.split('\n')[0])).catch(()=>null));
+  const target=await(await fetch('http://127.0.0.1:'+port+'/json/new?about:blank',{method:'PUT'})).json();
+  ws=new WebSocket(target.webSocketDebuggerUrl);await once(ws,'open');
+  let seq=0;const pending=new Map();
+  ws.onmessage=e=>{const d=JSON.parse(e.data);if(d.id){const p=pending.get(d.id);if(p){clearTimeout(p.timer);pending.delete(d.id);d.error?p.reject(Error(JSON.stringify(d.error))):p.resolve(d.result);}}if(d.method==='Runtime.exceptionThrown')errors.push(d.params.exceptionDetails);};
+  const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error(method+' timed out'));},20000);pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));});
+  const ev=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result?.value;};
+  const shot=async(name,clip)=>fs.writeFile(path.join(out,name+'.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png',...clip?{clip}:{} })).data,'base64'));
+  const navigate=async url=>{await send('Page.navigate',{url});await until(()=>ev('!!document.querySelector("#prompt") && !document.querySelector("#projectPicker").disabled'));};
+  await send('Runtime.enable');await send('Page.enable');await send('Network.enable');
+  await send('Emulation.setDeviceMetricsOverride',{width:1200,height:1000,deviceScaleFactor:1,mobile:false});
+  await navigate(backend.url+'/?session='+done.session);
+  await ev('document.querySelector("#prompt").value="Desktop draft stays here";document.querySelector("#prompt").dispatchEvent(new Event("input",{bubbles:true}));document.querySelector(".settingsBtn").click();document.querySelector("#phoneAccess").open=true');
+  await until(()=>ev('document.querySelector("#phoneAccess select").options.length>0'));
+  await ev(`document.querySelector('#phoneAccess select').value=${JSON.stringify(nic.address)};document.querySelector('#phoneAccess input[type=number]').value=${phonePort};document.querySelector('[data-phone-enable]').click()`);
+  await until(()=>ev('!!document.querySelector("[data-phone-qr] svg")'));
+  const invitation=await ev('document.querySelector("[data-phone-link]").value'),lan=new URL(invitation).origin;
+  check('desktop Settings generates a local QR invitation',invitation.startsWith(lan+'/phone/connect#'));
+  await shot('desktop-pairing');
+  await ev('document.querySelector("[data-phone-qr]").scrollIntoView()');
+  const clip=await ev('(()=>{const r=document.querySelector("[data-phone-qr]").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()');await shot('qr',clip);
+  await fs.writeFile(path.join(out,'invitation.txt'),invitation); // Disposable test invitation only.
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await send('Page.navigate',{url:invitation});await until(()=>ev('!!document.querySelector("#key") && !document.querySelector("button").disabled'));
+  await shot('phone-connect');await ev('document.querySelector("button").click()');
+  await until(()=>ev('!!document.querySelector("#prompt") && !document.querySelector("#projectPicker").disabled'));
+  check('LAN browser receives the phone profile',await ev('document.documentElement.dataset.profile==="phone"'));
+  check('LAN test uses insecure HTTP with no randomUUID',await ev('!isSecureContext && !crypto.randomUUID'));
+  await navigate(lan+'/?session='+done.session);
+  check('desktop draft is isolated from phone',await ev('document.querySelector("#prompt").value===""'));
+  check('phone has no native setup or Add project',await ev('getComputedStyle(document.querySelector("#continueClaude")).display==="none" && !Array.from(document.querySelector("#projectPicker").options).some(o=>o.value==="add")'));
+  check('phone page fits at 390px',await ev('document.documentElement.scrollWidth<=innerWidth'));
+  check('phone opens with readable conversation and visible composer',await ev('document.querySelector("#feed").clientHeight>200 && document.querySelector("#composer").getBoundingClientRect().bottom<=innerHeight+1 && document.querySelector("#stage").dataset.view==="compact"'));
+  // Lose the acknowledgement after the server accepted a message, then reload and retry.
+  await ev(`window.realFetch=window.fetch;window.fetch=async(...args)=>{const r=await realFetch(...args);if(String(args[0]).includes('/api/run')&&args[1]?.method==='POST'){window.fetch=realFetch;await r.text();throw TypeError('Simulated lost response');}return r;};document.querySelector('#prompt').value='Phone task accepted once';document.querySelector('#prompt').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#composer').requestSubmit()`);
+  await until(()=>ev('document.querySelector("#alert").textContent.includes("Simulated lost response")'));
+  await navigate(lan+'/?session='+done.session);
+  check('uncertain submission and unsent text survive reload',await ev('document.querySelector("#prompt").value==="Phone task accepted once"'));
+  await ev('document.querySelector("#composer").requestSubmit()');
+  await until(()=>ev('document.querySelector("#prompt").value===""'));
+  const session=await(await fetch(backend.url+'/api/session?id='+done.session+'&project='+project)).json();
+  check('retry after lost response creates only one task',session.tasks.filter(t=>t.text==='Phone task accepted once').length===1);
+  await shot('phone-conversation');
+  await navigate(lan+'/?session='+asking.session);
+  await until(()=>ev('!!document.querySelector("#qtext")'));
+  await ev('document.querySelector("#qtext").value="Blue";document.querySelector("#qtext").dispatchEvent(new Event("input",{bubbles:true}))');
+  const desktopQuestions=await(await fetch(backend.url+'/api/session?id='+asking.session+'&project='+project)).json();
+  check('phone question edits do not overwrite desktop drafts',!desktopQuestions.questions.find(q=>q.request===request).draft);
+  await navigate(lan+'/?session='+asking.session);
+  await until(()=>ev('document.querySelector("#qtext")?.value==="Blue"'));
+  check('phone question drafts survive reload',true);
+  await ev('document.querySelector("[data-q=next]").click()');await until(()=>ev('!!document.querySelector("[data-q=send]")'));
+  await shot('phone-question');await ev('document.querySelector("[data-q=send]").click()');
+  await until(async()=>{const s=await(await fetch(backend.url+'/api/session?id='+asking.session+'&project='+project)).json();return s.questions.some(q=>q.request===request&&q.state==='answered');});
+  check('phone answers are visible on desktop',true);
+  await navigate(lan+'/?session='+done.session);
+  await ev('document.querySelector("#prompt").value="Survives a Wi-Fi interruption";document.querySelector("#prompt").dispatchEvent(new Event("input",{bubbles:true}))');
+  await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+  await until(()=>ev('document.querySelector("#online").textContent.includes("Reconnecting")'));await shot('phone-reconnecting');
+  await send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  await until(()=>ev('!document.querySelector("#alert").dataset.offline'));
+  check('reconnect preserves the composer',await ev('document.querySelector("#prompt").value==="Survives a Wi-Fi interruption"'));
+  await post('phone-access',{action:'forget'});
+  await until(()=>ev('document.querySelector("#online").textContent==="Pairing needed"'));
+  check('revocation reaches the open phone page',await ev('document.querySelector("#alert").textContent.includes("revoked")'));
+  await shot('phone-revoked');
+  await navigate(backend.url+'/?session='+done.session);
+  check('desktop draft remains unchanged',await ev('document.querySelector("#prompt").value==="Desktop draft stays here"'));
+  check('no uncaught page errors',errors.length===0);
+  await fs.writeFile(path.join(out,'results.json'),JSON.stringify({results,errors},null,2));
+}finally{
+  ws?.close();
+  for(const child of children.reverse()){if(child.exitCode!==null)continue;const done=once(child,'exit');child.kill();await done;}
+  await fs.rm(temp,{recursive:true,force:true,maxRetries:15,retryDelay:150});
+}

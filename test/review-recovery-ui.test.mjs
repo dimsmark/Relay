@@ -194,7 +194,7 @@ function renderCard(work,{step=6,state='blocked',decisionText=decision.text}={})
   const nodes=Object.fromEntries(['#taskcard','#taskdetails','#sheetBody'].map(k=>[k,{innerHTML:'',dataset:{},scrollTop:0,querySelector:()=>null,insertAdjacentHTML(_position,html){this.innerHTML+=html;}}]));
   const empty=()=>'',noop=()=>{};
   const context=vm.createContext({...ui,
-    $:selector=>nodes[selector],id:1,state:{settings:{},agents:{}},skew:0,document:{activeElement:null},
+    $:selector=>nodes[selector],id:1,state:{settings:{},agents:{}},sessionTodos:[],skew:0,document:{activeElement:null},
     chains:()=>[task],stageStatus:()=>[],pairRecords:work?[work]:[],chainHealth:()=>({h:{title:'Blocked'},runs:[],children:[]}),
     permissionSummary:()=>null,stateLabels:{blocked:'Blocked',error:'Failed',stopped:'Stopped'},
     recoveryPoint:()=>({step,stage:routes.pair.stages[step],message:{detail:'specific failure reason'}}),

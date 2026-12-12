@@ -11,6 +11,8 @@ import { connectionStore } from './project-connections.mjs';
 import { referenceStore } from './references.mjs';
 import { galleryStore } from './gallery.mjs';
 import { sideChatStore } from './side-chats.mjs';
+import { relayImportStore, repairImportedKeys } from './relay-import.mjs';
+import {todoStore} from './session-todos.mjs';
 
 // 'asking': an agent asked the user structured questions; the task continues at the same stage once they answer.
 // waiting_limit: a turn was held before it started because its agent's usage limit was recorded.
@@ -115,6 +117,8 @@ export function openStore(directory, defaultFolder) {
   // wait: for a task in waiting_limit, what it waits for: {agent, model, resetAt, stage, step, since,
   // attempted (the reset Relay already resumed it for, so one reset starts it once)}.
   addColumns('tasks',{wait:'TEXT'});
+  // Task keys from an earlier import that name the wrong task or message (see relay-import.mjs).
+  repairImportedKeys(db,path.join(directory,'relay.sqlite'));
   /* ---------- Child agents (see createParser in agents.mjs) ---------- */
   // One row per child agent a turn started, linked to that turn's message. Never shown as transcript
   // messages. provider_ref is the provider's id for the child, unique within its turn; parent_ref is the
@@ -917,11 +921,19 @@ export function openStore(directory, defaultFolder) {
   // removed_usage first. Preferred copies stay in the Gallery (no longer linked to the session). Returns the
   // copies of attached Claude sessions Relay kept in its data folder, for the caller to delete.
   function deleteSession(projectId,sessionId){
-    const ids=sessionFamily(projectId,sessionId),list=inList(ids);
-    if(db.prepare("SELECT 1 FROM tasks WHERE state='running' AND session IN "+list).get(...ids))throw conflict('This session still has a running task. Stop it first.');
-    const tasksIn='(SELECT id FROM tasks WHERE session IN '+list+')';
+    const ids=sessionFamily(projectId,sessionId);
+    if(db.prepare("SELECT 1 FROM tasks WHERE state='running' AND session IN "+inList(ids)).get(...ids))throw conflict('This session still has a running task. Stop it first.');
     db.exec('BEGIN IMMEDIATE');
     try{
+      const result=purgeSessions(projectId,ids);
+      db.exec('COMMIT');
+      return result;
+    }catch(e){db.exec('ROLLBACK');throw e;}
+  }
+  // Removes these sessions and everything recorded for them. The caller holds the transaction.
+  function purgeSessions(projectId,ids){
+    const list=inList(ids),tasksIn='(SELECT id FROM tasks WHERE session IN '+list+')';
+    {
       const archives=db.prepare('SELECT archive FROM claude_sessions WHERE session IN '+list).all(...ids).map(r=>r.archive);
       const stopped=quietSessions(ids);
       db.prepare("INSERT INTO removed_usage(project_id,author,state,created,input,read,write,output,reported,estimated) SELECT ?,author,state,created,input,read,write,output,reported,estimated FROM messages WHERE author IN ('codex','claude','qwen') AND session IN "+list)
@@ -944,8 +956,60 @@ export function openStore(directory, defaultFolder) {
       db.prepare('DELETE FROM messages WHERE session IN '+list).run(...ids);
       db.prepare('DELETE FROM tasks WHERE session IN '+list).run(...ids);
       db.prepare('DELETE FROM sessions WHERE id IN '+list).run(...ids);
-      db.exec('COMMIT');
       return {ids,stopped,archives};
+    }
+  }
+  /* ---------- Renaming sessions and projects, deleting projects ---------- */
+  const cleanName=(value,limit,what)=>{
+    const text=typeof value==='string'?value.trim().replace(/\s+/g,' '):'';
+    if(!text||text.length>limit)throw Object.assign(new Error('Enter a '+what+' of up to '+limit+' characters.'),{status:400});
+    return text;
+  };
+  // A session keeps the title it's given: nothing renames it afterwards (titles are set once, on creation).
+  function renameSession(projectId,sessionId,title){
+    const text=cleanName(title,120,'session name');
+    if(typeof sessionId!=='string'||!db.prepare('UPDATE sessions SET title=? WHERE id=? AND project_id=?').run(text,sessionId,projectId).changes)throw missingSession();
+    return text;
+  }
+  const missingProject=()=>Object.assign(new Error('Choose an existing project.'),{status:404});
+  function renameProject(projectId,name){
+    const text=cleanName(name,80,'project name');
+    if(typeof projectId!=='string'||!db.prepare('UPDATE projects SET name=? WHERE id=?').run(text,projectId).changes)throw missingProject();
+    if(defaultProject.id===projectId)defaultProject=project(projectId);
+    return project(projectId);
+  }
+  // Removes a project from Relay with all its conversations and saved project data, in one transaction.
+  // Files in the project folder are never touched. Usage already spent stays in removed_usage, so today's
+  // spend doesn't drop. If this was the main project (the one Relay recreates from settings at startup),
+  // another project becomes the main one, so the deleted one doesn't come back after a restart.
+  // Returns Relay's own copies (Claude session copies, Gallery and reference files) for the caller to delete.
+  function deleteProject(projectId){
+    if(typeof projectId!=='string'||!project(projectId))throw missingProject();
+    if(db.prepare('SELECT count(*) n FROM projects').get().n<2)throw Object.assign(new Error('Relay needs at least one project. Add another project before deleting this one.'),{status:400});
+    if(db.prepare("SELECT 1 FROM tasks t JOIN sessions s ON s.id=t.session WHERE t.state='running' AND s.project_id=?").get(projectId))
+      throw conflict('A task in this project is still running. Stop it first.');
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const ids=db.prepare('SELECT id FROM sessions WHERE project_id=?').all(projectId).map(r=>r.id);
+      const conversations=db.prepare('SELECT count(*) n FROM sessions s WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM side_chats c WHERE c.id=s.id)').get(projectId).n;
+      const archives=[];let stopped=0;
+      for(let i=0;i<ids.length;i+=400){const r=purgeSessions(projectId,ids.slice(i,i+400));archives.push(...r.archives);stopped+=r.stopped;}
+      const files={
+        preferred:db.prepare('SELECT file FROM preferred WHERE project_id=?').all(projectId).map(r=>r.file),
+        references:db.prepare('SELECT file FROM pinned_references WHERE project_id=?').all(projectId).map(r=>r.file)};
+      db.prepare('DELETE FROM brief_references WHERE brief IN (SELECT id FROM gallery_briefs WHERE project_id=?)').run(projectId);
+      for(const table of ['decisions','prompts','project_notes','project_profiles','output_reviews','gallery_briefs','preferred',
+        'pinned_references','reference_counters','project_connections','side_chats','session_teams','snapshots'])
+        db.prepare('DELETE FROM '+table+' WHERE project_id=?').run(projectId);
+      db.prepare('DELETE FROM permission_requests WHERE project=?').run(projectId);
+      db.prepare('DELETE FROM projects WHERE id=?').run(projectId);
+      if(defaultProject.id===projectId){
+        // The most recently used remaining project becomes the main one.
+        defaultProject=db.prepare('SELECT p.id,p.name,p.folder FROM projects p LEFT JOIN sessions s ON s.project_id=p.id GROUP BY p.id ORDER BY max(s.updated) DESC NULLS LAST,p.name COLLATE NOCASE LIMIT 1').get();
+        db.prepare('UPDATE settings SET value=? WHERE id=1').run(JSON.stringify({...settings(),folder:defaultProject.folder}));
+      }
+      db.exec('COMMIT');
+      return {sessions:conversations,stopped,archives,files,project:defaultProject.id};
     }catch(e){db.exec('ROLLBACK');throw e;}
   }
   /* ---------- Project notebook ---------- */
@@ -1050,8 +1114,9 @@ export function openStore(directory, defaultFolder) {
     }catch(e){db.exec('ROLLBACK');throw e;}
   }
   // Project connections, pinned references, Gallery briefs/reviews and side chats keep their own tables.
-  const extras={...connectionStore(db),...referenceStore(db),...galleryStore(db),...sideChatStore(db)};
-  return {...extras,collaborationWork,saveCollaborationWork,continueCollaboration,pairWork,savePairWork,pairWorkFor,relayNote,savePermission,permission,permissionsFor,settings, projects, project, createProject, defaultProject, sessions, session, messages, tasks, task, begin, startAgent, recordUsage, analytics,
+  const extras={...connectionStore(db),...referenceStore(db),...galleryStore(db),...sideChatStore(db),...relayImportStore(db,path.join(directory,'relay.sqlite'))};
+  const todos=todoStore(db);
+  return {...extras,...todos,collaborationWork,saveCollaborationWork,continueCollaboration,pairWork,savePairWork,pairWorkFor,relayNote,savePermission,permission,permissionsFor,settings, projects, project, createProject, get defaultProject(){return defaultProject;}, renameProject, deleteProject, renameSession, sessions, session, messages, tasks, task, begin, startAgent, recordUsage, analytics,
     claudeSession,claudeAttachment,attachClaude,claudeStarted,finishClaude,agentThread,saveAgentThread,resetAgentThread,agentThreads,
     phonePairing,rememberPhoneAddress,rememberPhoneSession,providerLimits,setProviderLimit,wakeAgent,messagePage,messageControls,
     enqueue,askDirection,enqueueRecovery,recoveryPoint,claimNext,waiting,cancelQueued,holdTask,limitWaits,autoResume,stopWaiting,runningChildren,
@@ -1069,10 +1134,10 @@ export function openStore(directory, defaultFolder) {
     // Whether two folders are the same or one contains the other (unknown folders count as overlapping).
     foldersOverlap:(a,b)=>overlaps(pathKey(a),pathKey(b)),
     touch: (id,at=Date.now()) => db.prepare("UPDATE messages SET activity=? WHERE id=? AND state='running'").run(at,id),
-    progress: (id,text,detail) => db.prepare('UPDATE messages SET text=?,detail=? WHERE id=?').run(text,detail,id),
+    progress: (id,text,detail) => {db.prepare('UPDATE messages SET text=?,detail=? WHERE id=?').run(text,detail,id);todos.syncTodos(id,text);},
     evidence: (id,{files,checks}) => db.prepare('UPDATE messages SET files=?,checks=? WHERE id=?').run(files?.length?JSON.stringify(files):null,checks?.length?JSON.stringify(checks):null,id),
     // Previous completed output for a step in the same task lineage (used to brief a retry).
     lastAttempt: (taskId,step) => db.prepare('SELECT m.id,m.author,m.text,m.state,m.detail FROM messages m JOIN tasks t ON t.id=m.task WHERE coalesce(t.root,t.id)=(SELECT coalesce(root,id) FROM tasks WHERE id=?) AND m.step=? AND m.task<>? AND m.state<>? ORDER BY m.id DESC LIMIT 1').get(taskId,step,taskId,'skipped'),
-    finish: (id,state,text,detail) => {db.prepare('UPDATE messages SET state=?,text=?,detail=?,finished=? WHERE id=?').run(state,text,detail,Date.now(),id);closeChildren(id);},
+    finish: (id,state,text,detail) => {db.prepare('UPDATE messages SET state=?,text=?,detail=?,finished=? WHERE id=?').run(state,text,detail,Date.now(),id);todos.syncTodos(id,text);closeChildren(id);},
     close: () => db.close()};
 }

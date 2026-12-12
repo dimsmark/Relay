@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use relay_desktop_host::{Backend, Config};
+use relay_desktop_host::{Backend, Config, FolderPicker};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -12,7 +12,11 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
 
 #[derive(Clone, Serialize)]
 struct Status {
@@ -176,6 +180,91 @@ fn main_window(app: &tauri::AppHandle, state: &Desktop, url: &str) -> Result<(),
     Ok(())
 }
 
+/// Brings the workspace back from the tray (or from behind other windows).
+fn show_main(app: &tauri::AppHandle) {
+    let state = app.state::<Arc<Desktop>>();
+    if state.quiet_check {
+        return;
+    }
+    // While starting, stopping or after a failure, the setup window is the one on screen.
+    let setup = app
+        .get_webview_window("setup")
+        .filter(|w| w.is_visible().unwrap_or(false));
+    if let Some(window) = setup.or_else(|| app.get_webview_window("main")) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Really closes Relay. Closing the main window only hides it; this is the tray's Quit.
+fn quit(app: &tauri::AppHandle) {
+    let state = app.state::<Arc<Desktop>>();
+    if state.running.load(Ordering::SeqCst)
+        && let Some(main) = app.get_webview_window("main")
+        && !state.stopping.load(Ordering::SeqCst)
+    {
+        // The page saves drafts first, then asks the backend to close. Show the window so a
+        // "stayed open because draft backup could not finish" message is not hidden in the tray.
+        show_main(app);
+        let _ = main.eval(CLOSE_SCRIPT);
+        return;
+    }
+    state.stopping.store(true, Ordering::SeqCst);
+    if !state.running.load(Ordering::SeqCst) {
+        app.exit(0);
+    }
+}
+
+const CLOSE_SCRIPT: &str = "if(window.relayDesktopClose){window.relayDesktopClose()}else{fetch('/api/desktop/state').then(r=>r.json()).then(s=>fetch('/api/desktop/close',{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Token':s.token},body:'{}'}))}";
+
+fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open Relay", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Relay", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit_item])?;
+    let mut builder = TrayIconBuilder::with_id("relay")
+        .tooltip("Relay")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+/// The native folder dialog the backend may ask for (the Browse button in Add project).
+fn folder_picker(app: &tauri::AppHandle) -> FolderPicker {
+    let app = app.clone();
+    Arc::new(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Choose a project folder");
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        match dialog.pick_folder() {
+            Some(folder) => dunce::canonicalize(folder)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    })
+}
+
 fn start_backend(app: tauri::AppHandle, state: Arc<Desktop>) {
     if state.stopping.load(Ordering::SeqCst) || state.running.swap(true, Ordering::SeqCst) {
         return;
@@ -222,15 +311,17 @@ fn supervise(app: &tauri::AppHandle, state: &Desktop) -> Result<(), String> {
     config.validate().map_err(|e| e.to_string())?;
     let _lock = config.lock().map_err(|e| e.to_string())?;
     let mut restarts = 0;
+    let picker = folder_picker(app);
     loop {
-        let mut backend = match Backend::start_cancellable(&config, &state.stopping) {
+        let mut backend = match Backend::start_hosted(&config, &state.stopping, Some(picker.clone())) {
             Ok(backend) => backend,
             Err(_)
                 if config.port != 0 && restarts == 0 && !state.stopping.load(Ordering::SeqCst) =>
             {
                 // The remembered port may now belong to another program. Never contact it.
                 config.port = 0;
-                Backend::start_cancellable(&config, &state.stopping).map_err(|e| e.to_string())?
+                Backend::start_hosted(&config, &state.stopping, Some(picker.clone()))
+                    .map_err(|e| e.to_string())?
             }
             Err(error) => return Err(error.to_string()),
         };
@@ -284,12 +375,8 @@ fn supervise(app: &tauri::AppHandle, state: &Desktop) -> Result<(), String> {
 
 fn main() {
     let result = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            for label in ["main", "setup"] {
-                if let Some(window) = app.get_webview_window(label)
-                    && window.is_visible().unwrap_or(false) { let _ = window.unminimize(); let _ = window.set_focus(); break; }
-            }
-        }))
+        // Starting Relay again brings the running one back, including from the tray.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .invoke_handler(tauri::generate_handler![desktop_status, choose_project, retry_backend])
         .setup(|app| {
             let data = std::env::var_os("RELAY_DATA_DIR").map(PathBuf::from)
@@ -313,6 +400,8 @@ fn main() {
                 quiet_check: cfg!(debug_assertions) && std::env::var("RELAY_DESKTOP_QUIET_CHECK").is_ok_and(|v|v=="1"),
             });
             app.manage(state.clone());
+            // Checks run with hidden windows and must not leave icons in the notification area.
+            if !state.quiet_check { tray(app.handle())?; }
             WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("index.html".into()))
                 .visible(!state.quiet_check)
                 .title("Relay — Welcome").inner_size(680.0, 540.0).min_inner_size(520.0, 440.0).center().build()?;
@@ -323,8 +412,10 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested {api, ..} = event {
                 let state = window.state::<Arc<Desktop>>();
                 if window.label()=="main" && state.running.load(Ordering::SeqCst) {
+                    // Closing the workspace keeps Relay and any running tasks alive in the tray.
+                    // Quit Relay in the tray menu closes it. Hidden checks have no tray, so they close.
                     api.prevent_close();
-                    if let Some(main)=window.app_handle().get_webview_window("main"){let _=main.eval("if(window.relayDesktopClose){window.relayDesktopClose()}else{fetch('/api/desktop/state').then(r=>r.json()).then(s=>fetch('/api/desktop/close',{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Token':s.token},body:'{}'}))}");}
+                    if state.quiet_check { quit(window.app_handle()); } else { let _ = window.hide(); }
                     return;
                 }
                 state.stopping.store(true, Ordering::SeqCst);

@@ -84,12 +84,19 @@ fn run() -> relay_desktop_host::Result<()> {
         }
         input_stop.store(true, Ordering::SeqCst);
     });
+    // This development host has no window. For checks, RELAY_DESKTOP_TEST_FOLDER stands in for the
+    // folder dialog: its value is the chosen folder, and an empty value means Cancel.
+    let picker: Option<relay_desktop_host::FolderPicker> =
+        std::env::var_os("RELAY_DESKTOP_TEST_FOLDER").map(|value| {
+            Arc::new(move || Ok((!value.is_empty()).then(|| PathBuf::from(&value))))
+                as relay_desktop_host::FolderPicker
+        });
     let mut restarts = 0;
     loop {
         if stopping.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let mut backend = match Backend::start_cancellable(&config, &stopping) {
+        let mut backend = match Backend::start_hosted(&config, &stopping, picker.clone()) {
             Ok(backend) => backend,
             Err(_) if stopping.load(Ordering::SeqCst) => return Ok(()),
             Err(error) => return Err(error),

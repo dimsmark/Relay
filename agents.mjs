@@ -1,3 +1,4 @@
+import {todoInstruction} from './session-todos.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import {command} from './agent-setup.mjs';
 export {command} from './agent-setup.mjs';
 
 export { routes, route, stageAccess, modes, objections, verdict };
-export const defaultCodexModel=process.env.RELAY_CODEX_MODEL?.trim() || (process.env.RELAY_DESKTOP_HOST==='1'?'':'gpt-6-astra');
+export const defaultCodexModel=process.env.RELAY_CODEX_MODEL?.trim() || 'gpt-6-astra';
 
 const briefFormat=['Write the brief with exactly these markdown headings, in this order:',
   '## Goal — one or two sentences: what the user wants accomplished now.',
@@ -271,6 +272,7 @@ export function buildPrompt(agent, messages, handoff, edits, mode, stageInstruct
   const tail = ['Your instructions for this turn. ' + role,
     edits ? 'Make project changes only when requested by the user.' : 'This turn is read-only. Give your answer in chat.',
     stageInstruction || (handoff ? stageInstructionFor(agent, mode) : 'Answer the latest user request in light of this conversation.'),
+    ...(extras.todos ? [todoInstruction(extras.todos)] : []),
     ...(extras.work ? ['Entries from another agent may carry "filesChanged" and "commandsRun": Relay recorded these from that agent’s tool calls. Inspect those files before relying on or repeating the work.'] : []),
     ...(extras.questions ? [questionInstruction(extras.questions)] : []),
     ...(resumed?.briefing || [])];

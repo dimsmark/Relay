@@ -6,7 +6,9 @@ import http from 'node:http';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 const root=path.resolve(import.meta.dirname,'..');
-const out=path.join(import.meta.dirname,'evidence','agent-setup-ui');
+const backendApp=process.env.RELAY_CHECK_APP||root;
+const runtimeNode=process.env.RELAY_CHECK_NODE||process.execPath;
+const out=process.env.RELAY_CHECK_OUT||path.join(import.meta.dirname,'evidence','agent-setup-ui');
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'relay setup browser '));
 const children=[],errors=[],results=[];let ws,occupant;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -14,7 +16,7 @@ async function until(fn){for(let i=0;i<200;i++){const value=await fn();if(value)
 function launch(file,args,options={}){const p=spawn(file,args,{cwd:root,windowsHide:true,stdio:'pipe',...options});children.push(p);return p;}
 try{
   await fs.mkdir(out,{recursive:true});await fs.mkdir(path.join(temp,'project'));
-  const host=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',process.execPath,'--app-root',root,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project')]);
+  const host=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',runtimeNode,'--app-root',backendApp,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project')]);
   let log='',hostError='';host.stdout.on('data',b=>log+=b);host.stderr.on('data',b=>hostError+=b);
   const backend=await until(()=>{if(host.exitCode!==null)throw Error(hostError);for(const line of log.split('\n')){try{const event=JSON.parse(line);if(event.event==='ready')return event.backend;}catch{}}});
   const chromeDir=path.join(temp,'chrome');
@@ -85,6 +87,7 @@ try{
   await fs.writeFile(path.join(out,'signin-review-mobile.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
   await ev('document.querySelector(".desktop-confirm button[value=cancel]").click()');
   check('cancelling review starts no setup jobs',(await(await fetch(backend.url+'/api/agents/actions')).json()).actions.length===0);
+  await until(()=>ev('!document.querySelector("[data-agent=codex] [data-action=signin]").disabled'));
   // Mock only interactive launches; status rechecks still use the real stand-in CLI.
   await ev(`window.setupFetch=window.fetch.bind(window);window.setupJob=null;window.setupChecks=0;
     window.fetch=async(input,options)=>{const route=new URL(input,location.origin).pathname;
@@ -117,7 +120,7 @@ try{
   const oldOrigin=backend.url;
   host.stdin.end('stop\n');await until(()=>host.exitCode!==null);
   occupant=http.createServer((req,res)=>res.end('not Relay'));await new Promise(r=>occupant.listen(backend.port,'127.0.0.1',r));
-  const second=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',process.execPath,'--app-root',root,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project')]);
+  const second=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',runtimeNode,'--app-root',backendApp,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project')]);
   let secondLog='';second.stdout.on('data',b=>secondLog+=b);second.stderr.on('data',()=>{});
   const next=await until(()=>{for(const line of secondLog.split('\n')){try{const e=JSON.parse(line);if(e.event==='ready')return e.backend;}catch{}}});
   await send('Page.navigate',{url:next.url});await until(()=>ev('document.querySelector("#prompt")?.value==="draft across origins"'));
@@ -139,7 +142,7 @@ try{
   await until(()=>second.exitCode!==null);
   check('close waits for the final draft write',Object.values(JSON.parse(await fs.readFile(path.join(temp,'data','desktop-ui-state.json'),'utf8'))).some(v=>typeof v==='string'&&v.includes('last keystroke before close')));
   await new Promise(r=>occupant.close(r));occupant=null;
-  const third=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',process.execPath,'--app-root',root,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project'),'--port',String(backend.port)]);
+  const third=launch(path.join(root,'desktop/target/debug/relay-desktop-host.exe'),['--node',runtimeNode,'--app-root',backendApp,'--data-dir',path.join(temp,'data'),'--project-dir',path.join(temp,'project'),'--port',String(backend.port)]);
   let thirdLog='';third.stdout.on('data',b=>thirdLog+=b);third.stderr.on('data',()=>{});await until(()=>thirdLog.includes('"event":"ready"'));
   await send('Page.navigate',{url:oldOrigin});await until(()=>ev('document.querySelector("#prompt")?.value==="last keystroke before close"'));
   check('returning to the old origin does not resurrect deleted state',await ev('localStorage.getItem("relay.removed.fixture")===null'));

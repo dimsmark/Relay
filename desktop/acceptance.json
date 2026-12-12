@@ -1,5 +1,5 @@
 {
-  "artifactSha256": null,
+  "artifactSha256": "76516adcccfa31252a85f1393d7e9f036f9203c13ce01570afa59d4dbefb640f",
   "checks": {
     "nativeWindowKeyboardFolderPicker": "pending",
     "realAgentInstallSignInCancel": "pending",
@@ -8,6 +8,24 @@
     "upgradeAndUninstallPreserveData": "pending",
     "idleNetworkCapture": "pending",
     "realPhoneAlerts": "pending",
-    "distributionNoticeReview": "pending"
+    "distributionNoticeReview": "pending",
+    "physicalPhoneAccess": "pending"
+  },
+  "note": "Project rename/delete and session rename rebuild. Automated source, supervisor and bundled browser checks pass. Native interactive management UI and installation/upgrade remain unverified. Existing release gates remain pending.",
+  "automatedChecks": {
+    "sourceTests": 510,
+    "headlessBrowserChecks": 98,
+    "rustUnitTests": 2,
+    "hiddenNativeLifecycle": "Historical preceding-build pass; not rerun",
+    "packageAudit": "93 resources passed",
+    "realProviderReplies": "Historical preceding-build result: Codex and Claude passed; not rerun for this artifact",
+    "realProviderHandoffAndStopRetry": "Historical preceding-build result: passed with read-only work and resume off; not rerun for this artifact",
+    "projectBrowserChecks": 31,
+    "supervisorChecksBundled": 16,
+    "rustUnitTestsScope": "Historical preceding-build pass; Rust source unchanged",
+    "phoneBrowserChecks": 16,
+    "managementBrowserChecks": 23,
+    "agentSetupBrowserChecks": 28,
+    "supervisorChecksSource": 16
   }
 }

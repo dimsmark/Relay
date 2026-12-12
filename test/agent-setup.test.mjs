@@ -93,11 +93,11 @@ test('probe terminates a stalled process and reports timeout separately',async()
   assert.equal(checked.timeout,true);
 });
 
-test('desktop leaves model selection to CLI, while browser keeps its established default',()=>{
+test('desktop and browser always have an explicit default model',()=>{
   const script="import {launchArgs,defaultCodexModel} from './agents.mjs';console.log(JSON.stringify({model:defaultCodexModel,args:launchArgs('codex','read','')}));";
   for(const desktop of ['0','1']){
     const r=spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:process.cwd(),encoding:'utf8',windowsHide:true,env:{...process.env,RELAY_DESKTOP_HOST:desktop,RELAY_CODEX_MODEL:''}});
     assert.equal(r.status,0,r.stderr);const parsed=JSON.parse(r.stdout);
-    assert.equal(parsed.args.includes('--model'),desktop==='0');assert.equal(parsed.model,desktop==='1'?'':'gpt-6-astra');
+    assert.equal(parsed.args.includes('--model'),true);assert.equal(parsed.model,'gpt-6-astra');
   }
 });
