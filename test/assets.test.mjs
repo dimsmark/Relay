@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {loadAssets} from '../assets.mjs';
+import {loadAssets} from '../src/core/assets.mjs';
 import {routes} from '../public/routes.js';
 import {fileURLToPath} from 'node:url';
 

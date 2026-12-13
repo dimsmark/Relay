@@ -6,7 +6,7 @@
 //   3. a restricted transport verified to carry only this payload (a status-only adapter, never Relay's API);
 //   4. the user's explicit approval of every field below, as shown, including the recipient they name.
 // Until all four are recorded, the blockers list says which are open.
-import {dotsTaskLimit} from '../../dots-export.mjs';
+import {dotsTaskLimit} from '../../src/content/dots-export.mjs';
 
 export const enabled = false;
 

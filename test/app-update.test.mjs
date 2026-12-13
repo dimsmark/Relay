@@ -10,7 +10,7 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 import {DatabaseSync} from 'node:sqlite';
-import {createAppUpdate, settleUpdate, compareVersions, parseVersion, installerName, PENDING_FILE, LAST_FILE, INSTALL_ERROR_FILE} from '../app-update.mjs';
+import {createAppUpdate, settleUpdate, compareVersions, parseVersion, installerName, PENDING_FILE, LAST_FILE, INSTALL_ERROR_FILE} from '../src/platform/app-update.mjs';
 import {guardVersion, setVersion, latestManifest, assetName, bundleName} from '../desktop/version.mjs';
 import {updateStatus} from '../public/app-update.js';
 

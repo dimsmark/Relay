@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 
 test('restoring the LAN listener preserves the paired browser across restarts',t=>{
   const dir=mkdtempSync(path.join(tmpdir(),'relay-phone-'));

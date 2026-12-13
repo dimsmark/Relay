@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {esc} from '../public/markdown.js';
 import {routes, assignments} from '../public/routes.js';
 import {isSharedWork, sharedRecovery, sharedFolderHTML} from '../public/shared-folder.js';
-import {reviewState} from '../review-material.mjs';
+import {reviewState} from '../src/projects/review-material.mjs';
 
 const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const start = source.indexOf('function pairRecovery('), end = source.indexOf('function pairHTML(', start);

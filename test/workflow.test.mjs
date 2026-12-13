@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openStore } from '../storage.mjs';
-import { runTask } from '../handoff.mjs';
-import { createQueue } from '../queue.mjs';
-import { briefProblems, buildPrompt, createParser, routes, route, stageAccess, modes } from '../agents.mjs';
+import { openStore } from '../src/core/storage.mjs';
+import { runTask } from '../src/workflows/handoff.mjs';
+import { createQueue } from '../src/workflows/queue.mjs';
+import { briefProblems, buildPrompt, createParser, routes, route, stageAccess, modes } from '../src/agents/agents.mjs';
 import { brief } from './fixtures.mjs';
 
 function fixture(t){

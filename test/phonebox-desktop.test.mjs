@@ -10,9 +10,9 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {phoneboxFeed} from '../integrations/phonebox/push.mjs';
-import {widgetState, mergeSnapshots, pickProject, combinedView, advertiseDesktop, withdrawDesktop, advertisedDesktop, DESKTOP_PREFIX} from '../studio-state.mjs';
+import {widgetState, mergeSnapshots, pickProject, combinedView, advertiseDesktop, withdrawDesktop, advertisedDesktop, DESKTOP_PREFIX} from '../src/platform/studio-state.mjs';
 import {projectWidgetState} from '../public/studio-project.js';
-import {checkPhonebox, checkSensorSource} from '../project-connections.mjs';
+import {checkPhonebox, checkSensorSource} from '../src/projects/project-connections.mjs';
 import {phoneboxRows} from '../public/phonebox-settings.js';
 
 const root = path.resolve(import.meta.dirname, '..');

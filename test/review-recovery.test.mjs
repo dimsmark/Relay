@@ -7,12 +7,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, realpathSync, readdirSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openStore } from '../storage.mjs';
-import { runTask } from '../handoff.mjs';
-import { createQueue } from '../queue.mjs';
+import { openStore } from '../src/core/storage.mjs';
+import { runTask } from '../src/workflows/handoff.mjs';
+import { createQueue } from '../src/workflows/queue.mjs';
 import { routes } from '../public/routes.js';
-import { gitAvailable } from '../workspaces.mjs';
-import { reviewState } from '../review-material.mjs';
+import { gitAvailable } from '../src/projects/workspaces.mjs';
+import { reviewState } from '../src/projects/review-material.mjs';
 
 const has = await gitAvailable();
 const stages = routes.pair.stages;
@@ -264,7 +264,7 @@ test('the record left by a cut-off review (before parts) is replaced by a comple
 // The recovery-only install (docs/recovery-installation.md) for a task the running Relay cannot merge:
 // installs only the recovery files, only after a review of exactly that revision; the rest waits for Merge.
 test('recovery install: only the recovery files, only with the reviewed revision; the rest waits for Relay\'s reviewed Merge; HEAD/index/stash untouched', {skip: !has && 'git missing'}, async t => {
-  const ws = await import('../workspaces.mjs');
+  const ws = await import('../src/projects/workspaces.mjs');
   const {spawnSync} = await import('node:child_process');
   const net = await import('node:net');
   const home = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'relay-inst-home-')));
@@ -338,11 +338,11 @@ test('recovery install: only the recovery files, only with the reviewed revision
 
   // The command line, as documented (Relay's own recovery file list; pair.mjs is on it).
   const cliEnv = {cwd: process.cwd(), encoding: 'utf8', env: {...process.env, RELAY_PORT: String(port)}};
-  const cli = spawnSync(process.execPath, ['workspaces.mjs', 'install', '--folder', folder, '--task', '77'], cliEnv);
+  const cli = spawnSync(process.execPath, ['src/projects/workspaces.mjs', 'install', '--folder', folder, '--task', '77'], cliEnv);
   assert.equal(cli.status, 0, cli.stdout + cli.stderr);
   assert.match(cli.stdout, /Review revision [0-9a-f]{40}/);
   assert.match(cli.stdout, /Nothing to copy: the recovery files are already installed\. \(1 already match\.\)/);
-  const cli2 = spawnSync(process.execPath, ['workspaces.mjs', 'install', '--folder', folder, '--task', '77', '--apply'], cliEnv);
+  const cli2 = spawnSync(process.execPath, ['src/projects/workspaces.mjs', 'install', '--folder', folder, '--task', '77', '--apply'], cliEnv);
   assert.equal(cli2.status, 7, cli2.stdout + cli2.stderr);
   assert.match(cli2.stdout, /NOT INSTALLED: No --reviewed revision/);
 
@@ -374,7 +374,7 @@ test('recovery install: only the recovery files, only with the reviewed revision
 });
 
 test('recovery handoff: installing from a later task lets the older task merge without replacing the reviewed files; missing or mismatched evidence and other folder changes still block', {skip: !has && 'git missing'}, async t => {
-  const ws = await import('../workspaces.mjs');
+  const ws = await import('../src/projects/workspaces.mjs');
   const {spawnSync} = await import('node:child_process');
   const home = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'relay-hand-home-')));
   const folder = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'relay-hand-proj-')));
@@ -447,7 +447,7 @@ test('recovery handoff: installing from a later task lets the older task merge w
   assert.equal((await merge63()).handoff, null, 'refused handoffs leave no record');
 
   // The handoff, by the documented command.
-  const cli = spawnSync(process.execPath, ['workspaces.mjs', 'handoff', '--folder', folder, '--from-task', '75', '--task', '63'], {cwd: process.cwd(), encoding: 'utf8', env: process.env});
+  const cli = spawnSync(process.execPath, ['src/projects/workspaces.mjs', 'handoff', '--folder', folder, '--from-task', '75', '--task', '63'], {cwd: process.cwd(), encoding: 'utf8', env: process.env});
   assert.equal(cli.status, 0, cli.stdout + cli.stderr);
   assert.match(cli.stdout, new RegExp('Handed off 2 recovery file\\(s\\) installed from task 75 \\(revision ' + prep.revision + '\\) to task 63'));
 

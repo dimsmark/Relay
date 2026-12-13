@@ -6,7 +6,7 @@ import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 
 function fixture(t) {
   const folder = mkdtempSync(path.join(tmpdir(), 'relay-archive-'));

@@ -6,7 +6,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import assert from 'node:assert/strict';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay-recovery-check-'));
 const source=path.join(process.env.LOCALAPPDATA,'Relay','relay.sqlite');

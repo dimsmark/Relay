@@ -5,9 +5,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { command } from '../agent-setup.mjs';
-import { buildPrompt } from '../agents.mjs';
-import { meter } from '../metrics.mjs';
+import { command } from '../src/agents/agent-setup.mjs';
+import { buildPrompt } from '../src/agents/agents.mjs';
+import { meter } from '../src/core/metrics.mjs';
 
 // --relay <model> <output-dir> [--pause-ms=180000] [--prepare-only]
 // Uses the actual Relay API and frozen backend; the original synthetic mode stays available.
@@ -22,7 +22,7 @@ if (!bin) throw Error('Codex CLI not found');
 const output = path.resolve(destination);
 mkdirSync(output, {recursive: true});
 const workspace = mkdtempSync(path.join(tmpdir(), 'relay-resume-benchmark-'));
-const sourceHash = createHash('sha256').update(readFileSync(new URL('../agents.mjs', import.meta.url))).digest('hex');
+const sourceHash = createHash('sha256').update(readFileSync(new URL('../src/agents/agents.mjs', import.meta.url))).digest('hex');
 const say = (author, text) => ({author, state: 'done', text});
 const catalog = Array.from({length: 200}, (_, i) =>
   `Room ${String(i).padStart(3, '0')}: lamp code L${1000 + i}; capacity ${2 + i % 6}; preserve the doorway and furniture. A manual switch must remain independent of task execution and save its state after reload.`).join('\n');

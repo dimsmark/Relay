@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {openStore} from '../storage.mjs';
-import {runTask, applyTeamSetup} from '../handoff.mjs';
-import {createQueue} from '../queue.mjs';
-import {buildPrompt} from '../agents.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {runTask, applyTeamSetup} from '../src/workflows/handoff.mjs';
+import {createQueue} from '../src/workflows/queue.mjs';
+import {buildPrompt} from '../src/agents/agents.mjs';
 
 const team = {
   codex:{model:'gpt-art', roles:'1. You make Materials\n2. Niagara Effects'},

@@ -7,11 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openStore } from '../storage.mjs';
-import { runTask } from '../handoff.mjs';
-import { createQueue } from '../queue.mjs';
+import { openStore } from '../src/core/storage.mjs';
+import { runTask } from '../src/workflows/handoff.mjs';
+import { createQueue } from '../src/workflows/queue.mjs';
 import { routes } from '../public/routes.js';
-import { planOf, unusableDecision } from '../pair.mjs';
+import { planOf, unusableDecision } from '../src/workflows/pair.mjs';
 
 const stages = routes.pair.stages;
 const decideAt = stages.findIndex(s => s.role === 'assign');

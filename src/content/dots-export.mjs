@@ -1,6 +1,6 @@
 // This is a local, manually copied status sample, not a Dots connector.
 // Never spread stored objects into this payload or fall back to arbitrary phase text.
-import { routes, stageAgents } from './public/routes.js';
+import { routes, stageAgents } from '../../public/routes.js';
 
 export const dotsTaskLimit = 20;
 const agents = ['codex', 'claude'];

@@ -7,9 +7,9 @@ import os from 'node:os';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createPermissions, describe, support, toolResult, publicRecord, previewLimit, serveMcp, forward, promptTool } from '../permissions.mjs';
-import { launchArgs, createParser, commandTools, runAgent } from '../agents.mjs';
-import { openStore } from '../storage.mjs';
+import { createPermissions, describe, support, toolResult, publicRecord, previewLimit, serveMcp, forward, promptTool } from '../src/platform/permissions.mjs';
+import { launchArgs, createParser, commandTools, runAgent } from '../src/agents/agents.mjs';
+import { openStore } from '../src/core/storage.mjs';
 
 const memoryStore = () => { const saved = new Map(); return {saved, savePermission: r => saved.set(r.id, (({input, ...rest}) => structuredClone(rest))(r)), permission: id => saved.get(id) || null}; };
 

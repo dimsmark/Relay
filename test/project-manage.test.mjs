@@ -6,7 +6,7 @@ import path from 'node:path';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { openStore } from '../storage.mjs';
+import { openStore } from '../src/core/storage.mjs';
 
 function scratch(t) {
   const dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'relay-manage-'))), closing = [];

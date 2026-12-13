@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { git, gitAvailable, ensureRepo, baseline, addWorktree, commitWork, mergeAll, applyToFolder, discard } from '../workspaces.mjs';
-import { inspect, check, save, current, summary } from '../merge-resolution.mjs';
+import { git, gitAvailable, ensureRepo, baseline, addWorktree, commitWork, mergeAll, applyToFolder, discard } from '../src/projects/workspaces.mjs';
+import { inspect, check, save, current, summary } from '../src/projects/merge-resolution.mjs';
 
 const has = await gitAvailable();
 const tmp = async name => fs.mkdtemp(path.join(os.tmpdir(), 'relay-resolve-' + name + '-'));

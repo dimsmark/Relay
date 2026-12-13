@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {agentGuide,toolInventory,checkTools} from '../agent-onboarding.mjs';
+import {agentGuide,toolInventory,checkTools} from '../src/agents/agent-onboarding.mjs';
 
 test('guides contain official native installs and use only the selected executable',()=>{
   for(const agent of ['codex','claude']){

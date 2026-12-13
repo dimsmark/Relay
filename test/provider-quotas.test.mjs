@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
-import {codexQuota, claudeQuota, readClaudeQuota, readCodexQuota, createQuotaMonitor, claudeCredentialVersion} from '../provider-quotas.mjs';
+import {codexQuota, claudeQuota, readClaudeQuota, readCodexQuota, createQuotaMonitor, claudeCredentialVersion} from '../src/agents/provider-quotas.mjs';
 import {quotaHTML,studioQuotaHTML} from '../public/agent-quotas.js';
 
 test('Codex preserves actual window duration and named buckets, rejects unknown percentages', () => {

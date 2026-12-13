@@ -6,8 +6,8 @@ import path from 'node:path';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {phoneAdapters,startPhone,phoneRouteAllowed,createPhoneAccess} from '../phone.mjs';
-import {openStore} from '../storage.mjs';
+import {phoneAdapters,startPhone,phoneRouteAllowed,createPhoneAccess} from '../src/platform/phone.mjs';
+import {openStore} from '../src/core/storage.mjs';
 
 const adapter=phoneAdapters()[0];
 const delay=ms=>new Promise(r=>setTimeout(r,ms));

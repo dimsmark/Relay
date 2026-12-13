@@ -4,8 +4,8 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {createSnapshots,limits,snapshotChanges} from '../snapshots.mjs';
-import {filesystemReviewMaterial,manifestText,partNote,pendingParts,summarize,reviewState} from '../review-material.mjs';
+import {createSnapshots,limits,snapshotChanges} from '../src/projects/snapshots.mjs';
+import {filesystemReviewMaterial,manifestText,partNote,pendingParts,summarize,reviewState} from '../src/projects/review-material.mjs';
 
 function captures(before,after){
   const objects=new Map();

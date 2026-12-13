@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {openStore} from '../storage.mjs';
-import {runTask} from '../handoff.mjs';
-import {waitStatus,resumeAfterResets,providerLimit} from '../provider-limits.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {runTask} from '../src/workflows/handoff.mjs';
+import {waitStatus,resumeAfterResets,providerLimit} from '../src/agents/provider-limits.mjs';
 import {brief} from './fixtures.mjs';
 
 const hour=3600000;
@@ -195,7 +195,7 @@ test('the resumed stage is told it was held by a usage limit, not paused by the 
 });
 
 test('a waiting task frees its slot: with one task at a time, the next task starts',async t=>{
-  const {createQueue}=await import('../queue.mjs');
+  const {createQueue}=await import('../src/workflows/queue.mjs');
   const f=fixture(t);
   const folder=path.join(path.dirname(f.project.folder),'B');mkdirSync(folder);
   const other=f.db.createProject('B',folder);
@@ -214,7 +214,7 @@ test('a waiting task frees its slot: with one task at a time, the next task star
 // Parser: Claude can report the reset in a rate_limit_event and then end with an error result that
 // names the limit but carries no reset time. The later event must not erase the known reset.
 test('a later limit event without a reset keeps the reset an earlier event reported',async()=>{
-  const {createParser}=await import('../agents.mjs');
+  const {createParser}=await import('../src/agents/agents.mjs');
   const reset=Math.floor(Date.now()/1000)+3600;
   const p=createParser('claude');
   p.feed({type:'rate_limit_event',rate_limit_info:{status:'rejected',resetsAt:reset,rateLimitType:'five_hour'}});

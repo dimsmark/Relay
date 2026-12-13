@@ -5,12 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {openStore} from '../storage.mjs';
-import {runTask} from '../handoff.mjs';
-import {createQueue} from '../queue.mjs';
-import {launchArgs, runAgent, buildPrompt} from '../agents.mjs';
-import {configureAgentPaths} from '../agent-setup.mjs';
-import {fileFingerprint, fileChanges, changeBriefing, usageDelta, threadContext, tooLarge, unseen, configKey, turnLimit, threadLogSize, compactedSince, freshReasons} from '../agent-threads.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {runTask} from '../src/workflows/handoff.mjs';
+import {createQueue} from '../src/workflows/queue.mjs';
+import {launchArgs, runAgent, buildPrompt} from '../src/agents/agents.mjs';
+import {configureAgentPaths} from '../src/agents/agent-setup.mjs';
+import {fileFingerprint, fileChanges, changeBriefing, usageDelta, threadContext, tooLarge, unseen, configKey, turnLimit, threadLogSize, compactedSince, freshReasons} from '../src/agents/agent-threads.mjs';
 
 const temp = (t, name) => { const dir = mkdtempSync(path.join(os.tmpdir(), name)); t.after(() => rmSync(dir, {recursive: true, force: true})); return dir; };
 

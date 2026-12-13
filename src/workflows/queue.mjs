@@ -1,4 +1,4 @@
-import { route, routes } from './public/routes.js';
+import { route, routes } from '../../public/routes.js';
 
 // Runs queued tasks. A whole handoff owns its slot until its last agent finishes.
 // Tasks in different projects may run at the same time, up to limit() at once (Settings → "Tasks at the

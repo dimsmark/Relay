@@ -3,16 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { estimate } from './metrics.mjs';
-import { providerLimit } from './provider-limits.mjs';
-import { route, routes, stageAccess, legacyModes, agentIds, attachedMode, agentsMeta, assignments, section, verdict, objections } from './public/routes.js';
-import {summary, parseOptions} from './public/markdown.js';
-import { checkAnswers, answersText, skippedText } from './questions.mjs';
-import { connectionStore } from './project-connections.mjs';
-import { referenceStore } from './references.mjs';
-import { galleryStore } from './gallery.mjs';
-import { sideChatStore } from './side-chats.mjs';
-import { relayImportStore, repairImportedKeys } from './relay-import.mjs';
-import {todoStore} from './session-todos.mjs';
+import { providerLimit } from '../agents/provider-limits.mjs';
+import { route, routes, stageAccess, legacyModes, agentIds, attachedMode, agentsMeta, assignments, section, verdict, objections } from '../../public/routes.js';
+import {summary, parseOptions} from '../../public/markdown.js';
+import { checkAnswers, answersText, skippedText } from '../workflows/questions.mjs';
+import { connectionStore } from '../projects/project-connections.mjs';
+import { referenceStore } from '../content/references.mjs';
+import { galleryStore } from '../content/gallery.mjs';
+import { sideChatStore } from '../workflows/side-chats.mjs';
+import { relayImportStore, repairImportedKeys } from '../content/relay-import.mjs';
+import {todoStore} from '../workflows/session-todos.mjs';
 
 // 'asking': an agent asked the user structured questions; the task continues at the same stage once they answer.
 // waiting_limit: a turn was held before it started because its agent's usage limit was recorded.

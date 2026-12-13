@@ -2,7 +2,7 @@
 import {crc32} from 'node:zlib';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {inside} from './project-files.mjs';
+import {inside} from '../projects/project-files.mjs';
 
 const names = {user: 'You', codex: 'Codex', claude: 'Claude Code', qwen: 'Qwen'};
 const stamp = ms => ms ? new Date(ms).toLocaleString('en-GB', {dateStyle: 'medium', timeStyle: 'short'}) : '';

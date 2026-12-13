@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { meter, estimate } from '../metrics.mjs';
+import { meter, estimate } from '../src/core/metrics.mjs';
 
 const recorded = readFileSync(new URL('./fixtures/codex-subagent.jsonl', import.meta.url), 'utf8')
   .trim().split(/\r?\n/).map(JSON.parse).find(e => e.type === 'turn.completed');

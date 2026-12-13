@@ -6,12 +6,12 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {openStore} from '../storage.mjs';
-import {runTask} from '../handoff.mjs';
-import {createQueue} from '../queue.mjs';
-import {launchArgs} from '../agents.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {runTask} from '../src/workflows/handoff.mjs';
+import {createQueue} from '../src/workflows/queue.mjs';
+import {launchArgs} from '../src/agents/agents.mjs';
 import {routes} from '../public/routes.js';
-import {readQuestions,questionsEnabled} from '../questions.mjs';
+import {readQuestions,questionsEnabled} from '../src/workflows/questions.mjs';
 
 const team=routes.team.stages;
 const at=name=>team.findIndex(s=>s.stage===name);

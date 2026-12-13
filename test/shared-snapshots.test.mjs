@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {createSnapshots, snapshotChanges, limits} from '../snapshots.mjs';
+import {createSnapshots, snapshotChanges, limits} from '../src/projects/snapshots.mjs';
 
 async function fixture(t){
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'relay-scoped-'));

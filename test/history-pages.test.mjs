@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 import {sleeping,limitLabel} from '../public/studio-limits.js';
 
 function fixture(t){

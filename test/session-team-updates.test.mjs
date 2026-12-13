@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {openStore} from '../storage.mjs';
-import {runTask, applyTeamSetup} from '../handoff.mjs';
-import {createQueue} from '../queue.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {runTask, applyTeamSetup} from '../src/workflows/handoff.mjs';
+import {createQueue} from '../src/workflows/queue.mjs';
 
 const team = {
   codex:{model:'codex-old', roles:'Make the materials.'},

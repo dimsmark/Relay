@@ -1,115 +1,130 @@
-# Relay
+﻿# Relay
 
-**A shared workspace for Codex and Claude Code, with a living Studio around the conversation.**
+**Codex and Claude Code, working together in one local workspace.**
 
-Give the agents a goal, let them plan and build together, and follow their work in one place. Relay brings conversations, project context, agent activity and reviews into a local interface. The Studio reflects that activity: characters work at their desks, meet to discuss a plan, and rest between tasks.
+Give your agents a goal, follow their progress, and steer the work from a shared conversation. Relay brings your projects, agent activity, references, and decisions together—with a living pixel-art Studio around them.
 
-Relay is built for Windows. You can run it from source in your browser today. A Rust/Tauri desktop app is also in development; its installer is currently an **unsigned prototype**, with release testing still in progress.
+**[Download for Windows](https://github.com/dimsmark/Relay/releases/latest)** · [Get started](#get-started) · [Feature tour](#feature-tour) · [Run from source](#run-from-source) · [Contributing](#development)
 
-![Relay's connected Studio surrounds a shared conversation, with Codex and Claude replies in the centre and rooms on either side](assets/readme/studio.png)
+![Relay's Studio surrounding a shared conversation with Codex and Claude Code](assets/readme/studio.png)
 
-*A workspace with room to think: the Workshop, Lounge, Rest room, Art room and Library surround your conversation. Screenshots use staged demo content, not private conversations.*
+*Real Relay interface with staged demo conversations. Quotas and update versions shown below are examples, not live account readings.*
 
-[Get started](#run-from-source) · [Team workflow](#how-collaboration-works) · [Desktop app](#desktop-app--experimental) · [Contribute](#development-and-contributions)
+## Get started
 
-## What you can do
+### 1. Install Relay
 
-- **Work with either agent or both.** Use Codex or Claude on its own, or choose **Work together** for planning, implementation and review in your project folder.
-- **Set up your team.** Choose models, give each agent responsibilities, and add shared instructions per session.
-- **Steer work as it happens.** See streamed replies and tool activity, send follow-ups, answer questions, stop work and retry interrupted tasks.
-- **Recover from usage limits.** Use **Wake up** after restoring an agent’s allowance, or **Wake and retry** for the current conversation. Other waiting sessions stay waiting.
-- **Browse long conversations.** Open the latest 50 messages and load older history on demand. Search still covers the full conversation.
-- **Keep projects organized.** Separate projects and sessions, archive old conversations, restore them later, or delete broken sessions.
-- **Give agents shared context.** Use the Notebook for project notes and decisions, and the Gallery for outputs, references, annotations and comparisons.
-- **Continue a Claude conversation.** Attach a saved Claude Code session and optionally consult Codex without modifying the original transcript.
-- **Watch the Studio come alive.** Connected rooms surround the conversation. Move idle characters, toggle individual lamps, pet the cat and adjust ambience, footsteps and keyboard sounds. Sound starts muted.
-- **Track reported usage.** Inspect tokens and available cost estimates, and configure spending or token limits.
+Open the **[latest GitHub release](https://github.com/dimsmark/Relay/releases/latest)**, expand **Assets**, and download the Windows x64 installer ending in **`_x64-setup.exe`**. Run it, then open **Relay Desktop**.
 
-## Run from source
+The installer includes Node.js and WebView2. You don't need to clone this repository or install npm dependencies to use the desktop app. Windows may show an unknown-publisher warning: the installer is not Windows code-signed. Relay's in-app updates use a separate signature to verify downloads.
 
-### Requirements
+### 2. Connect your agents
 
-- **Windows**. Other platforms have not been validated.
-- **Node.js 24 or later**, available on your `PATH`.
-- **Codex CLI and/or Claude Code**, installed and signed in. Using both agents together requires both CLIs and access through their respective provider accounts.
-- A browser. The 3D Studio uses WebGL; a flat fallback is available when WebGL is unavailable.
+Install and sign in to **Codex CLI**, **Claude Code**, or both. In Relay, open **Settings → Agent setup** to check each installation and see setup instructions. Relay uses your existing provider accounts; subscriptions and model access are not included.
 
-Relay uses your existing agent installations and accounts. It does not include provider subscriptions or model access. The browser app has no npm dependencies to install.
+### 3. Choose a project and start a conversation
 
-### Start Relay
+1. **Add project** and choose the folder you want to work in.
+2. Open **Team setup** to choose models and give each agent a role.
+3. Select an agent or **Work together**, check the access setting, and describe your goal. Press **Ctrl+Enter** to send.
 
-Clone or download this repository, open a terminal in its folder, then run:
-
-```powershell
-node --version
-npm start
-```
-
-Open **http://127.0.0.1:4317**.
-
-On Windows, you can also double-click **Start Relay.cmd** to start Relay and open the browser. Keep its terminal running while you use the app.
-
-### Your first session
-
-1. Open **Settings → Agent setup**. Check that Relay can find your agents and that they are signed in. If needed, save a custom executable path or use the displayed setup instructions.
-2. Use the project menu to **Add project** and select the folder you want the agents to work in.
-3. Start a session. In **Team setup**, choose models available to your accounts and optionally assign responsibilities.
-4. Choose a single agent or **Work together**, check the permissions in the composer, and describe your goal. **Ctrl+Enter** sends the message.
-5. Follow the replies and activity. In Work together, send another message to steer the task, or use **Stop** to end it.
-
-For a first read-only task, try:
+For a first look, choose **Read only** and try:
 
 > Read this project and explain how it is organized. Suggest three useful improvements without changing any files.
 
-If a model is unavailable to your account, choose another in Settings or Team setup. Model availability comes from the provider, not Relay.
+**Check permissions before sending.** Full access is the default. Agents can change files and run commands in your selected project; keep your work in version control. Stopping a task doesn't undo edits already made.
 
-## How collaboration works
+## Feature tour
 
-**Work together** is the default team workflow. The agents can inspect the project, divide the work, implement changes and review each other's results. Independent work can run concurrently; shared files and tools need coordination.
+### A team you can direct
 
-The agents work directly in your selected folder. Their assignments are coordination instructions, not enforced file boundaries. Review the resulting changes as you would any other contribution.
+Use either agent on its own or let both plan, build, and review together. Give them separate responsibilities, shared instructions, and models available to your accounts. Follow streamed replies and tool activity, answer questions, and send follow-ups as the work develops.
 
-Sending a follow-up during active Work together stops the current agent turns, waits for their processes to exit, then starts replacement turns with your message and the existing work. Partial edits stay on disk. Older staged workflows are also available, but have different handoff and retry behavior.
+![Team setup with models, individual responsibilities, and shared instructions](assets/readme/team-setup.png)
 
-Use **Team setup** to change responsibilities or models later. During Work together, changing an active agent's model restarts that agent after its old turn exits; its partner can keep working.
+### Progress that stays within reach
 
-![Team setup with separate model and responsibility fields for Codex and Claude Code, plus instructions shared by both agents](assets/readme/team-setup.png)
+Pin **Task details** beside the conversation to keep progress visible. The session checklist sits below Activity, with the most recently updated items first.
 
-*Give each agent a focus and set shared expectations. Roles shown here are examples; choose the split that fits your project.*
+- **Click an item's text** to add it to your prompt without sending it.
+- **Collapse** the checklist when you need more space.
+- **Archive done** items individually or together, and restore them later.
+- Your pin and collapse preferences survive reloads.
 
-### Permissions and project changes
+![Pinned Task details with a session checklist and a clicked item inserted into the prompt](assets/readme/task-details.png)
 
-The composer offers **Read only**, **Project edits** and **Full access**. **Full access is the default**, so check this before sending your first task. It permits broad file and command access through the agent tools.
+### Know when your agents can work
 
-Use a trusted project folder and version control or your own backups. Relay's restore points have size and coverage limits; they are not a complete project backup. Stopping a task does not undo edits already made.
+Agent cards show available account quota windows, percentages used, reset times, and reading freshness. Idle agents rest when a fresh, applicable limit is exhausted; agents doing work stay awake. Missing or stale readings are labeled rather than treated as confirmed availability.
 
-### Archive and delete
+![Agent cards showing example account quota bars and reset times](assets/readme/account-quotas.png)
 
-Open a session's **⋯** menu:
+### Keep the whole project together
 
-- **Archive** hides it from the normal list while keeping the conversation. Find it under **All sessions → Archived**, then restore it. Sending a message in an archived session also restores it.
-- **Delete…** permanently removes the conversation and its related session records after confirmation. Project files are not deleted; recorded usage remains in the totals.
+| Feature | What it helps you do |
+| --- | --- |
+| **Projects and sessions** | Separate work by folder, rename conversations, archive old sessions, and restore them later. |
+| **Search and conversation layouts** | Search saved history; switch between a timeline, side-by-side replies, and chat bubbles. |
+| **Notebook** | Keep project notes, decisions, connections, and pinned references available to your agents. |
+| **Gallery** | Browse outputs, compare images, annotate references, and keep preferred versions. |
+| **Side chats** | Ask a focused question about selected text while keeping a separate conversation and draft. |
+| **Continue Claude session** | Bring a saved Claude Code conversation into Relay without modifying the original transcript. |
+| **Usage and costs** | Inspect reported tokens and available cost estimates, and configure usage limits. |
+| **Phone access** | Pair a phone on trusted local Wi-Fi from Settings to follow conversations and control tasks. |
+| **Studio and PhoneBox** | Watch agents work and rest, explore connected rooms, adjust lights and sounds, or use the separate Studio viewer. |
 
-Archiving or deleting a session stops its active work and cancels pending work first.
+<details>
+<summary><strong>See archived sessions</strong></summary>
 
-![Archived demo session with its action menu open, offering Restore and Delete](assets/readme/sessions.png)
+![Archived demo conversations with Restore and Delete actions](assets/readme/sessions.png)
 
-*Keep older work within reach through the Archived view.*
+Archive hides a conversation without deleting it. Find it in **All sessions → Archived**. Deleting a session requires confirmation and removes its conversation records, not its project files.
+
+</details>
+
+### Updates arrive inside Relay
+
+The installed desktop app checks GitHub Releases and downloads signed updates in the background. Nothing installs until you choose **Restart and update**, or **Update when agents finish** while work is active. Relay saves drafts, backs up its database, installs, and reopens.
+
+Use **Settings → Updates → Check now** whenever you want to check manually. Automatic checks can be turned off there too. Source/browser runs use the checkout and don't receive desktop OTA updates.
+
+<details>
+<summary><strong>See the update panel</strong></summary>
+
+![Settings showing an example signed update ready to install, release notes, and automatic check controls](assets/readme/updates.png)
+
+*Demo update state; use the version offered in your own Settings panel.*
+
+</details>
 
 ## Local data and privacy
 
-Relay's interface and storage run locally. **Agent requests still go to the providers used by Codex and Claude Code.** Project context, prompts and attachments may be included in those requests. Configured integrations and optional notifications can also contact external services.
+Relay's interface and storage run locally. Agent prompts and project context still go to the providers used by Codex and Claude Code. Optional integrations and notifications can contact external services.
 
 | Run mode | Default data location |
 | --- | --- |
-| Browser / source | `.relay/` inside the Relay checkout |
-| Desktop prototype | `%LOCALAPPDATA%\Relay` |
+| Desktop | `%LOCALAPPDATA%\Relay` |
+| Source / browser | `.relay/` inside this checkout |
 
-Local data includes conversations, settings, usage and saved references. To back it up, close Relay and copy its entire data folder. Back up your project files separately.
+To back up conversations and settings, quit Relay and copy the entire data folder. Back up project files separately; update backups and restore points aren't complete project backups. Uploads may also live in `relay-attachments/` inside a project.
 
-Uploaded files can also live in `relay-attachments/`. The repository's ignore rules exclude local session data, uploads and development evidence. Check what you are committing before sharing logs or screenshots; ignore rules do not remove files already tracked by Git.
+Phone access is optional and uses local HTTP. Use trusted Wi-Fi, keep the PC awake, and keep Relay running. Closing the desktop window leaves Relay in the tray; **Quit Relay** stops it.
 
-To use a different data folder or browser port:
+Usage figures reflect provider reports and available pricing, not your subscription invoice. Spending checks happen between stages, so they aren't a hard real-time billing cap.
+
+## Run from source
+
+Use **Windows**, **Node.js 24 or later**, and at least one installed, signed-in agent CLI. Other platforms haven't been validated. The browser app has no npm dependencies to install.
+
+```powershell
+git clone https://github.com/dimsmark/Relay.git
+cd Relay
+npm start
+```
+
+Open **http://127.0.0.1:4317**, or double-click **Start Relay.cmd** to start the server and open your browser. Keep its terminal running. The 3D Studio needs WebGL; a flat fallback is available.
+
+To use a separate data folder or port:
 
 ```powershell
 $env:RELAY_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Relay-source'
@@ -117,65 +132,54 @@ $env:RELAY_PORT = '4320'
 npm start
 ```
 
-Use a separate data folder for each running instance. In the browser version, drafts and browser preferences belong to the local address, so keep the port stable. The desktop prototype includes recovery across port changes.
-
-Usage totals reflect what providers report and what Relay can price. They are not your subscription invoice. Spending checks happen between stages, so they are not a hard real-time billing cap.
-
-## Desktop app — experimental
-
-The desktop app wraps Relay in a native Tauri window and uses a Rust supervisor to manage its backend. It bundles Node and WebView2, provides a project-folder picker and agent setup controls, and keeps application data separate from the installation.
-
-**The installer is not yet release-ready.** Signing, native UI acceptance, clean Windows installation/upgrade/uninstall and complete real-provider lifecycle testing remain pending. Automated checks do not establish those results.
-
-To build on Windows x64, you need Rust with the MSVC toolchain, the Windows C++ build tools, and Node/npm:
-
-```powershell
-npm ci --prefix desktop
-npm run build --prefix desktop
-```
-
-Building downloads dependencies and runtime components. Agent CLIs and Git are not bundled.
-
-See [desktop build instructions](desktop/README.md) and the [release checklist](desktop/RELEASE-CHECKLIST.md) for details and verification limits.
+Give each running instance its own data folder. Browser drafts belong to the local address, so keep the port stable.
 
 ## Troubleshooting
 
-| Problem | What to check |
+| Problem | Try this |
 | --- | --- |
-| `node` is not recognized | Install Node.js, reopen your terminal and check `node --version`. |
-| An agent is missing or signed out | Open **Settings → Agent setup**, check its executable path and follow the sign-in instructions. |
-| The selected model is rejected | Choose a model your provider account can use. |
-| An agent reaches its usage limit | Check the provider's allowance, then use **Wake up** or **Wake and retry** in the Studio or team strip. Manual availability and reset countdowns remain unconfirmed until a run succeeds. |
-| Changes to Relay are not appearing | Wait until active tasks finish, then restart Relay to load the interface and backend together. |
-| Port 4317 is already occupied | Check whether Relay is already running, or set `RELAY_PORT` to an unused port before starting. |
-| A session is broken or no longer needed | Use its **⋯** menu to archive or delete it. |
+| Agent missing or unable to sign in | Open **Settings → Agent setup** and check the executable path and setup instructions. |
+| Selected model rejected | Choose a model your provider account can use. |
+| Agent sleeping or quota unavailable | Check the reading's age and provider allowance. Use **Wake up** or **Wake and retry** when allowance is restored; a stale reading isn't a confirmed sign-out. |
+| Update not appearing | Open **Settings → Updates → Check now**. Desktop updates require a published release; pushing source code alone doesn't create one. |
+| `node` not recognized | Install Node.js, reopen the terminal, and run `node --version`. Desktop users don't need a separate Node installation. |
+| Source changes not appearing | Wait for active work to finish, then restart the source instance. |
+| Phone can't connect | Keep Relay running, check trusted Wi-Fi and private-network firewall access, and use the current pairing address in Settings. |
 
-## Development and contributions
+## Development
 
-The main app uses JavaScript ES modules, Node's built-in SQLite support and a browser interface. The desktop host is written in Rust with Tauri.
+The backend uses JavaScript ES modules and Node's SQLite support. The interface lives in `public/`; the Windows desktop host uses Rust and Tauri.
 
-| Location | Purpose |
-| --- | --- |
-| `server.mjs` | HTTP server and application endpoints |
-| `storage.mjs` | SQLite storage |
-| `agents.mjs` | Provider CLI execution and prompts |
-| `collaboration.mjs` | Work together orchestration |
-| `public/` | Interface and interactive Studio |
-| `test/` | Automated regression tests |
-| `desktop/` | Rust supervisor, Tauri app and packaging |
+```text
+src/            Backend modules grouped by responsibility
+  agents/       Provider execution, setup, sessions, and quotas
+  workflows/    Collaboration, task queues, questions, and to-dos
+  projects/     Project files, worktrees, snapshots, and review
+  content/      Gallery, references, import, and export
+  platform/     Desktop updates, permissions, phone, and Studio state
+  core/         Storage, static assets, and usage metrics
+public/         Browser interface and Studio
+integrations/   PhoneBox and optional integrations
+desktop/        Native app, packaging, release tools, and UI checks
+test/           Automated regression tests
+tools/          Development utilities and screenshot capture
+checks/         Opt-in live-provider checks
+docs/           Guides and project map
+assets/readme/  Public demo screenshots
+```
 
-Run the app's automated tests from the repository root:
+`server.mjs` and `studio-widget.mjs` remain the root entry points so existing launch commands continue to work.
 
 ```powershell
 npm test
+node desktop/stage.mjs
+node desktop/package-check.mjs
 ```
 
-Use disposable project and data folders when testing changes. Keep real-provider checks opt-in: they can consume account quota. For interface changes, check desktop and narrow layouts; for agent behavior, distinguish simulated-agent results from real-provider verification.
+Start with the **[project map](docs/project-structure.md)**, **[desktop build guide](desktop/README.md)**, or **[publishing guide](desktop/PUBLISHING.md)**. More guides are in the **[documentation index](docs/README.md)**.
 
-Bug reports and pull requests are welcome. Include reproduction steps, the relevant versions and what you expected to happen. Remove conversations, account details, tokens and private project paths from evidence before sharing it.
+Use disposable data for testing. Live-provider checks are opt-in and consume provider quota. Include reproduction steps and relevant versions in bug reports; remove private conversations, credentials, and project paths from shared evidence.
 
 ## License
 
-Relay is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE).
-
-Bundled third-party components retain their own licenses and notices, including [Three.js](public/three.LICENSE.txt) and the desktop dependency notices in `desktop/notices/`.
+Relay is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE). Bundled components retain their own licenses, including [Three.js](public/three.LICENSE.txt) and the [desktop dependency notices](desktop/notices/THIRD-PARTY-NOTICES.txt).

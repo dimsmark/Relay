@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {command, launchArgs, codexWindowsSandbox} from '../agents.mjs';
+import {command, launchArgs, codexWindowsSandbox} from '../src/agents/agents.mjs';
 
 const bin=command('codex');
 if(!bin){console.log('SKIP: codex CLI not found on PATH.');process.exit(0);}

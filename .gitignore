@@ -4,4 +4,8 @@
 /relay-attachments/
 /desktop/evidence/
 /desktop/HANDOFF.md
-/docs/
+# Only curated public documentation; local evidence stays ignored.
+/docs/*
+!/docs/README.md
+!/docs/project-structure.md
+!/docs/studio-widget.md

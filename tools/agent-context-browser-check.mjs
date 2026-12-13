@@ -8,7 +8,7 @@ const out=path.resolve(process.argv[2]||'docs/agent-context-ui');await fs.mkdir(
 const runtime=await prepareRuntime(),results=[];let server,browser,actualThreadSeeded=false;
 const check=(name,value)=>{assert.ok(value,name);results.push(name);console.log('PASS '+name);};
 try{
-  const {openStore}=await import(pathToFileURL(path.join(runtime.root,'storage.mjs')));
+  const {openStore}=await import(pathToFileURL(path.join(runtime.root,'src/core/storage.mjs')));
   const data=path.join(runtime.scratch,'data'),db=openStore(data,runtime.root),sessions=[],projectId=db.defaultProject.id;
   for(const text of ['Resume controls demo','Separate conversation']){
     const job=db.enqueue({requestKey:text,projectId:db.defaultProject.id,text,mode:'codex',access:'project',settings:db.settings()});

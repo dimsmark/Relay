@@ -6,7 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash, randomBytes} from 'node:crypto';
-import {fileInfo, safeName, attachmentFolder} from './project-files.mjs';
+import {fileInfo, safeName, attachmentFolder} from '../projects/project-files.mjs';
 
 // Text outputs worth showing; source code changes are in "View changes" instead.
 const textOutputs = new Set(['.md', '.markdown', '.csv', '.tsv', '.txt', '.html', '.htm', '.svg', '.log']);

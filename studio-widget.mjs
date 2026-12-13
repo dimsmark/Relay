@@ -7,8 +7,8 @@ import {spawn, execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import os from 'node:os';
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {loadAssets} from './assets.mjs';
-import {widgetState,mergeSnapshots,pickProject,combinedView,advertisedDesktop,DEFAULT_ADVERTISE_FILE,DESKTOP_PREFIX} from './studio-state.mjs';
+import {loadAssets} from './src/core/assets.mjs';
+import {widgetState,mergeSnapshots,pickProject,combinedView,advertisedDesktop,DEFAULT_ADVERTISE_FILE,DESKTOP_PREFIX} from './src/platform/studio-state.mjs';
 import {projectCache,projectWidgetState} from './public/studio-project.js';
 import {phoneboxFeed,DEFAULT_URL as PHONEBOX_URL} from './integrations/phonebox/push.mjs';
 

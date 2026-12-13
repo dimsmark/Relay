@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 import {DatabaseSync} from 'node:sqlite';
-import {todoUpdates,todoStore,todoInstruction} from '../session-todos.mjs';
+import {todoUpdates,todoStore,todoInstruction} from '../src/workflows/session-todos.mjs';
 const block=(status,text='Verify recovery')=>'```relay-todos\n'+JSON.stringify({items:[{id:'repair',text,status}]})+'\n```';
 test('checklists stream complete updates once, isolate agents and sessions, and survive restart',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay-todos-'));let store=openStore(dir,dir);

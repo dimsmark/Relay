@@ -5,10 +5,10 @@ import path from 'node:path';
 import os from 'node:os';
 import {randomUUID, createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {openStore} from '../storage.mjs';
-import {runTask} from '../handoff.mjs';
-import {command, launchArgs} from '../agents.mjs';
-import {listClaudeSessions, copyClaudeSession, claudeProjects} from '../claude-sessions.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {runTask} from '../src/workflows/handoff.mjs';
+import {command, launchArgs} from '../src/agents/agents.mjs';
+import {listClaudeSessions, copyClaudeSession, claudeProjects} from '../src/agents/claude-sessions.mjs';
 
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'relay-continuation-'));
 const sourceFolder=path.join(root,'source'),target=path.join(root,'target'),data=path.join(root,'data'),projects=path.join(root,'projects');

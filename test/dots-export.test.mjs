@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { dotsPayload, serializeDotsStatus, projectDotsPreview } from '../dots-export.mjs';
-import { openStore } from '../storage.mjs';
+import { dotsPayload, serializeDotsStatus, projectDotsPreview } from '../src/content/dots-export.mjs';
+import { openStore } from '../src/core/storage.mjs';
 
 const now = Date.UTC(2026, 11, 3, 12);
 const secret = 'SECRET-sk-token-D:/Private/Project-message.txt';
@@ -149,6 +149,6 @@ test('local HTTP preview is project-scoped, read-only, no-store and rejects fore
 test('server.mjs loads the Dots serializer only inside its route', () => {
   const source=readFileSync(fileURLToPath(new URL('../server.mjs',import.meta.url)),'utf8');
   assert.doesNotMatch(source,/^import[^\n]*dots-export/m);
-  assert.match(source,/dots:'\.\/dots-export\.mjs'/);
+  assert.match(source,/dots:'\.\/src\/content\/dots-export\.mjs'/);
   assert.match(source,/await import\(browserModules\.dots\)\.catch\(/);
 });

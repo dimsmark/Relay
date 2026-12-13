@@ -4,8 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {command,configureAgentPaths,validateAgentPath,checkAgent,authState,probe} from '../agent-setup.mjs';
-import {runAgent} from '../agents.mjs';
+import {command,configureAgentPaths,validateAgentPath,checkAgent,authState,probe} from '../src/agents/agent-setup.mjs';
+import {runAgent} from '../src/agents/agents.mjs';
 
 async function fixture(t){
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'relay setup ü '));
@@ -94,7 +94,7 @@ test('probe terminates a stalled process and reports timeout separately',async()
 });
 
 test('desktop and browser always have an explicit default model',()=>{
-  const script="import {launchArgs,defaultCodexModel} from './agents.mjs';console.log(JSON.stringify({model:defaultCodexModel,args:launchArgs('codex','read','')}));";
+  const script="import {launchArgs,defaultCodexModel} from './src/agents/agents.mjs';console.log(JSON.stringify({model:defaultCodexModel,args:launchArgs('codex','read','')}));";
   for(const desktop of ['0','1']){
     const r=spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:process.cwd(),encoding:'utf8',windowsHide:true,env:{...process.env,RELAY_DESKTOP_HOST:desktop,RELAY_CODEX_MODEL:''}});
     assert.equal(r.status,0,r.stderr);const parsed=JSON.parse(r.stdout);

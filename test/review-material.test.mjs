@@ -6,11 +6,11 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, realpathSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import * as ws from '../workspaces.mjs';
-import { gitAvailable, git } from '../workspaces.mjs';
-import { reviewMaterial, filesystemReviewMaterial, pendingParts, summarize, reviewState, partNote, maxParts } from '../review-material.mjs';
-import { createSnapshots } from '../snapshots.mjs';
-import { ownedPaths, ownedScope, ownership, classify, transfers, pairInstruction, runPairStage } from '../pair.mjs';
+import * as ws from '../src/projects/workspaces.mjs';
+import { gitAvailable, git } from '../src/projects/workspaces.mjs';
+import { reviewMaterial, filesystemReviewMaterial, pendingParts, summarize, reviewState, partNote, maxParts } from '../src/projects/review-material.mjs';
+import { createSnapshots } from '../src/projects/snapshots.mjs';
+import { ownedPaths, ownedScope, ownership, classify, transfers, pairInstruction, runPairStage } from '../src/workflows/pair.mjs';
 import { routes } from '../public/routes.js';
 
 const has = await gitAvailable();

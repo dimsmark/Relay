@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 const here=import.meta.dirname,out=path.join(here,'evidence/ota'),artifacts=path.join(out,'isolated-artifacts');
 const install=path.join(out,'isolated-install'),binary=path.join(install,'relay-ota-check.exe');
 const data=path.join(process.env.LOCALAPPDATA,'local.relay.desktop.ota-check'),project=path.join(out,'isolated-project');

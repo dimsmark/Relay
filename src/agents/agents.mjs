@@ -1,12 +1,12 @@
-import {todoInstruction} from './session-todos.mjs';
+import {todoInstruction} from '../workflows/session-todos.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { meter } from './metrics.mjs';
+import { meter } from '../core/metrics.mjs';
 import { providerLimit } from './provider-limits.mjs';
-import { routes, route, stageAccess, modes, objections, verdict, section, assignments } from './public/routes.js';
-import { questionInstruction } from './questions.mjs';
+import { routes, route, stageAccess, modes, objections, verdict, section, assignments } from '../../public/routes.js';
+import { questionInstruction } from '../workflows/questions.mjs';
 
 import {command} from './agent-setup.mjs';
 export {command} from './agent-setup.mjs';

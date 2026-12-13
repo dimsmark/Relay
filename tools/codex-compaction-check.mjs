@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {command} from '../agent-setup.mjs';
+import {command} from '../src/agents/agent-setup.mjs';
 import {stop} from './relay-check-runtime.mjs';
 
 const [model, destination, ...flags] = process.argv.slice(2);

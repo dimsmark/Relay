@@ -509,8 +509,8 @@ export async function discard(top, task, who = ['claude', 'codex', 'merge', 'rec
 // (task 163: the running Relay cuts off reviews, so it can never complete the review of the change that
 // fixes the cut-off). It installs ONLY the review-delivery files (`recoveryFiles`) from one agent's branch,
 // never the rest of the task, and only after an independent review of exactly that revision:
-//   node workspaces.mjs install --folder <project> --task <id>                     (prepare: checks + review pack; Relay may be open)
-//   node workspaces.mjs install --folder <project> --task <id> --apply --reviewed <revision>
+//   node src/projects/workspaces.mjs install --folder <project> --task <id>                     (prepare: checks + review pack; Relay may be open)
+//   node src/projects/workspaces.mjs install --folder <project> --task <id> --apply --reviewed <revision>
 // Prepare builds the recovery copy (baseline + those files) in the task's worktree folder outside the
 // project, runs the project's checks there and writes the complete change as review parts small enough to
 // paste into a Relay message. Apply refuses unless --reviewed names the revision the parts were made from;
@@ -518,7 +518,8 @@ export async function discard(top, task, who = ['claude', 'codex', 'merge', 'rec
 // Everything else in the task (both pilots) still goes through Relay's own Merge, which requires complete
 // passing reviews. Same rules as Merge: nothing committed; branch, index and stash untouched; nothing
 // written if a destination changed since the baseline; previous versions backed up; Relay must be closed.
-export const recoveryFiles = ['review-material.mjs', 'pair.mjs', 'workspaces.mjs', 'test/review-material.test.mjs', 'test/review-recovery.test.mjs'];
+// Keep legacy paths eligible so recovery records made before the source reorganization still work.
+export const recoveryFiles = ['review-material.mjs', 'pair.mjs', 'workspaces.mjs', 'src/projects/review-material.mjs', 'src/workflows/pair.mjs', 'src/projects/workspaces.mjs', 'test/review-material.test.mjs', 'test/review-recovery.test.mjs'];
 // A Relay message holds at most 24,000 characters; each pasted part (header + diff) stays under it.
 export const pastePartLimit = 18000;
 export async function installRecovery({folder, task, from = 'claude', files: wanted = recoveryFiles, apply = false, reviewed = null, relayPort = Number(process.env.RELAY_PORT || 4317), log = () => {}}) {
@@ -616,7 +617,7 @@ export async function installRecovery({folder, task, from = 'claude', files: wan
 // (`task`, e.g. 163) still has to be merged by Relay. That task's branches hold older versions of the same
 // files and its folder holds no install record, so its Merge would either stop on them ("changed in the
 // project folder meanwhile") or, if accepted, put the older versions back. The handoff is explicit:
-//   node workspaces.mjs handoff --folder <project> --from-task 175 --task 163
+//   node src/projects/workspaces.mjs handoff --folder <project> --from-task 175 --task 163
 // It checks the evidence (the source task's install record, its recovery commit and reviewed revision, the
 // installed files still in the folder, and that both tasks started from the same versions of those files),
 // pins the recovery commit under refs/relay/handoff/<task> and writes <task folder>/recovery-handoff.json.
@@ -653,7 +654,7 @@ export async function recoveryHandoff(top, task, base = null) {
     if (e.code === 'ENOENT') return null;
     throw new HandoffError('The recovery handoff for task ' + task + ' cannot be read (' + e.message + '). Run the handoff again or delete ' + handoffFile(top, task) + '.');
   }
-  const fail = why => new HandoffError('The recovery handoff from task ' + record.from + ' to task ' + task + ' cannot be used: ' + why + ' Nothing was merged. Run `node workspaces.mjs handoff --folder <project> --from-task ' + record.from + ' --task ' + task + '` again after checking the install.');
+  const fail = why => new HandoffError('The recovery handoff from task ' + record.from + ' to task ' + task + ' cannot be used: ' + why + ' Nothing was merged. Run `node src/projects/workspaces.mjs handoff --folder <project> --from-task ' + record.from + ' --task ' + task + '` again after checking the install.');
   if (String(record.task) !== String(task)) throw fail('it was made for task ' + record.task + '.');
   if (base && record.base !== base) throw fail('it was made for another starting point of the task (' + String(record.base).slice(0, 12) + ').');
   const pinned = await git(['rev-parse', '--verify', '--quiet', handoffRef(task)], {cwd: top, allowFail: true});

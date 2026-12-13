@@ -1,6 +1,6 @@
 // The desktop app's version lives in desktop/app/tauri.conf.json. These helpers keep the other places
 // in step with it and describe a release for the in-app updater. Pure functions; desktop/release.mjs runs them.
-import {parseVersion,compareVersions,installerName} from '../app-update.mjs';
+import {parseVersion,compareVersions,installerName} from '../src/platform/app-update.mjs';
 export {parseVersion,compareVersions};
 export const REPOSITORY='dimsmark/Relay';
 // Tauri names the installer after the product; the published copy has no space (GitHub would rewrite it).

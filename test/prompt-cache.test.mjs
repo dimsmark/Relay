@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPrompt, historyStart, historyBudget, messageLimit, promptLimit } from '../agents.mjs';
+import { buildPrompt, historyStart, historyBudget, messageLimit, promptLimit } from '../src/agents/agents.mjs';
 
 const say = (author, text) => ({ author, state: 'done', text });
 const common = n => '\n' + 'x'.repeat(n);

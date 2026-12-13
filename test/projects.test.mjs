@@ -4,9 +4,9 @@ import path from 'node:path';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { openStore } from '../storage.mjs';
-import { runTask } from '../handoff.mjs';
-import { launchArgs, windowsSandboxFrom } from '../agents.mjs';
+import { openStore } from '../src/core/storage.mjs';
+import { runTask } from '../src/workflows/handoff.mjs';
+import { launchArgs, windowsSandboxFrom } from '../src/agents/agents.mjs';
 
 test('migration preserves project history, metering and task ownership across restart',async t=>{
   const dir=mkdtempSync(path.join(tmpdir(),'relay-project-'));

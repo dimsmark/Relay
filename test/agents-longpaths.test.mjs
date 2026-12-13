@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {agentEnvironment, runAgent} from '../agents.mjs';
+import {agentEnvironment, runAgent} from '../src/agents/agents.mjs';
 
 test('Windows agent environment adds long paths without changing its source', () => {
   for(const count of [undefined, '', '0']) {

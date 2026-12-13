@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {featured,stagesFor,widgetRows} from './public/studio-running.js';
+import {featured,stagesFor,widgetRows} from '../../public/studio-running.js';
 
 export const AGENT_IDS=['codex','claude'];
 

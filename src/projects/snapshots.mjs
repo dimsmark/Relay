@@ -7,7 +7,7 @@ import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {kindOf} from './project-files.mjs';
-import {normalizeAssignedPaths} from './public/routes.js';
+import {normalizeAssignedPaths} from '../../public/routes.js';
 
 // Folders that are tooling, caches or dependencies rather than project work.
 export const skippedFolders = new Set(['.git', '.hg', '.svn', 'node_modules', '.relay', 'relay-attachments', '__pycache__', '.venv', 'venv',

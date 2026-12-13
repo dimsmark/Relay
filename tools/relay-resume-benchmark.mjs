@@ -4,7 +4,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {prepareRuntime,startServer,stop,delay,until} from './relay-check-runtime.mjs';
-import {command} from '../agent-setup.mjs';
+import {command} from '../src/agents/agent-setup.mjs';
 
 export async function runRelayBenchmark(args){
   const [model,destination,...flags]=args;
@@ -13,7 +13,7 @@ export async function runRelayBenchmark(args){
   if(pauseMs>900000)throw Error('Pause must be at most 15 minutes');
   const output=path.resolve(destination);await fs.mkdir(output,{recursive:true});
   const runtime=await prepareRuntime('relay-resume-coding-');
-  const {openStore}=await import(pathToFileURL(path.join(runtime.root,'storage.mjs')));
+  const {openStore}=await import(pathToFileURL(path.join(runtime.root,'src/core/storage.mjs')));
   const bin=command('codex');if(!bin)throw Error('Codex CLI not found');
   const report={date:new Date().toISOString(),model,pauseMs,sourceHashes:runtime.hashes,scratch:runtime.scratch,
     cli:execFileSync(bin.file,[...bin.args,'--version'],{encoding:'utf8',windowsHide:true}).trim(),runs:[],

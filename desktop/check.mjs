@@ -8,7 +8,7 @@ import os from 'node:os';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 
 const app = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const backendApp = process.env.RELAY_CHECK_APP || app;

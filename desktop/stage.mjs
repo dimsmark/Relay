@@ -27,11 +27,11 @@ let license=await fs.readFile(licenseFile).catch(()=>null);
 if(!license){license=await download(runtime.licenseUrl);await fs.writeFile(licenseFile,license);}
 if(sha(license)!==runtime.licenseSha256)throw Error('Node license checksum mismatch');
 const files=[
-  'agent-launcher.mjs','agent-onboarding.mjs','app-update.mjs','agent-threads.mjs','agent-setup.mjs','desktop-state.mjs','agents.mjs','alerts.mjs','assets.mjs','claude-sessions.mjs','collaboration.mjs',
-  'export.mjs','gallery.mjs','handoff.mjs','merge-resolution.mjs','metrics.mjs','pair.mjs','permissions.mjs','phone.mjs',
-  'project-connections.mjs','project-files.mjs','project-images.mjs','project-profile.mjs',
-  'provider-limits.mjs','provider-quotas.mjs','questions.mjs','queue.mjs','references.mjs','relay-import.mjs','review-material.mjs','server.mjs',
-  'session-todos.mjs','side-chats.mjs','snapshots.mjs','storage.mjs','studio-state.mjs','workspaces.mjs','package.json','ROADMAP.md',
+  'src/agents/agent-launcher.mjs','src/agents/agent-onboarding.mjs','src/platform/app-update.mjs','src/agents/agent-threads.mjs','src/agents/agent-setup.mjs','src/platform/desktop-state.mjs','src/agents/agents.mjs','src/platform/alerts.mjs','src/core/assets.mjs','src/agents/claude-sessions.mjs','src/workflows/collaboration.mjs',
+  'src/content/export.mjs','src/content/gallery.mjs','src/workflows/handoff.mjs','src/projects/merge-resolution.mjs','src/core/metrics.mjs','src/workflows/pair.mjs','src/platform/permissions.mjs','src/platform/phone.mjs',
+  'src/projects/project-connections.mjs','src/projects/project-files.mjs','src/projects/project-images.mjs','src/projects/project-profile.mjs',
+  'src/agents/provider-limits.mjs','src/agents/provider-quotas.mjs','src/workflows/questions.mjs','src/workflows/queue.mjs','src/content/references.mjs','src/content/relay-import.mjs','src/projects/review-material.mjs','server.mjs',
+  'src/workflows/session-todos.mjs','src/workflows/side-chats.mjs','src/projects/snapshots.mjs','src/core/storage.mjs','src/platform/studio-state.mjs','src/projects/workspaces.mjs','package.json','ROADMAP.md',
   // PhoneBox status feed (Settings switch, off by default): the sender, its payload and the page PhoneBox imports.
   'integrations/phonebox/push.mjs','integrations/phonebox/feed.mjs','integrations/phonebox/relay-studio-page.json',
   'desktop/bootstrap.mjs','desktop/notices/THIRD-PARTY-NOTICES.txt','desktop/notices/rust-dependencies.json',

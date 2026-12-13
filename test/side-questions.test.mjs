@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {openStore} from '../storage.mjs';
-import {createQueue} from '../queue.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {createQueue} from '../src/workflows/queue.mjs';
 
 function fixture(t){
   const dir=mkdtempSync(path.join(os.tmpdir(),'relay-side-'));

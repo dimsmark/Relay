@@ -1,4 +1,4 @@
-import { routes, verdict } from './public/routes.js';
+import { routes, verdict } from '../../public/routes.js';
 
 const names = {codex:'Codex', claude:'Claude Code'};
 const peer = agent => agent === 'codex' ? 'claude' : 'codex';

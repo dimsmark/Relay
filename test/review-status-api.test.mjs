@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openStore } from '../storage.mjs';
+import { openStore } from '../src/core/storage.mjs';
 
 const secret = 'INTERNAL-REVIEW-TEXT-must-not-leak';
 const keys = ['state', 'reason', 'by', 'reviewed', 'total', 'missing', 'missingCount', 'action', 'text'];

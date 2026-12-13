@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { openStore } from '../storage.mjs';
-import { meter, estimate } from '../metrics.mjs';
-import { runTask } from '../handoff.mjs';
-import { buildPrompt, route } from '../agents.mjs';
+import { openStore } from '../src/core/storage.mjs';
+import { meter, estimate } from '../src/core/metrics.mjs';
+import { runTask } from '../src/workflows/handoff.mjs';
+import { buildPrompt, route } from '../src/agents/agents.mjs';
 
 function fixture(t,mode='relay'){
   const dir=mkdtempSync(path.join(tmpdir(),'relay-unit-'));

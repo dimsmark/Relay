@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'relay-session-http-'));
 const destination=path.join(root,'game'),data=path.join(root,'data'),config=path.join(root,'claude');

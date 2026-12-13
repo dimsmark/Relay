@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {openStore} from '../storage.mjs';
-import {runTask} from '../handoff.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {runTask} from '../src/workflows/handoff.mjs';
 import {runRecords,runModel,sessionHealth,quietAfter,duration} from '../public/health.js';
 
 const now=1_800_000_000_000;

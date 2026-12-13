@@ -5,7 +5,7 @@ import os from 'node:os';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 import {createHash} from 'node:crypto';
 const root=path.resolve(import.meta.dirname,'..');
 const backendApp=process.env.RELAY_CHECK_APP||root;

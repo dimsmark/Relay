@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runAgent, buildPrompt } from '../agents.mjs';
+import { runAgent, buildPrompt } from '../src/agents/agents.mjs';
 
 const folder=mkdtempSync(path.join(tmpdir(),'relay-check-'));
 const messages=[{author:'user',state:'done',text:'Connectivity test only. Codex: give Claude a two-word imaginary color name. Claude: repeat the name that Codex gave you. Each reply must be under ten words. No tools or file changes.'}];

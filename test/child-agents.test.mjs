@@ -6,9 +6,9 @@ import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createParser,childTracking} from '../agents.mjs';
-import {openStore} from '../storage.mjs';
-import {runTask} from '../handoff.mjs';
+import {createParser,childTracking} from '../src/agents/agents.mjs';
+import {openStore} from '../src/core/storage.mjs';
+import {runTask} from '../src/workflows/handoff.mjs';
 import {runRecords,childTree,childStatus,runningChildren} from '../public/health.js';
 
 const here=path.dirname(fileURLToPath(import.meta.url));

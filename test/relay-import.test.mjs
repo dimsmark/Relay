@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { openStore } from '../storage.mjs';
+import { openStore } from '../src/core/storage.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex');

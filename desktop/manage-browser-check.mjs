@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {openStore} from '../storage.mjs';
+import {openStore} from '../src/core/storage.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const backendApp=process.env.RELAY_CHECK_APP||root;
 const runtimeNode=process.env.RELAY_CHECK_NODE||process.execPath;

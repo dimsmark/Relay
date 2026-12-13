@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { briefProblems, buildPrompt, route, routes, runAgent, stageAccess, stageInstruction, stageProblems, objections, verdict, timeoutsFrom, childTracking, projectContext, teamLines, codexWindowsSandbox, defaultCodexModel } from './agents.mjs';
-import { configKey, unseen, fileFingerprint, fileChanges, changeBriefing, usageDelta, threadContext, tooLarge, freshReasons, threadLogSize, compactedSince } from './agent-threads.mjs';
-import { absoluteAttachment } from './project-files.mjs';
-import { requestsCodex, assignments } from './public/routes.js';
+import { briefProblems, buildPrompt, route, routes, runAgent, stageAccess, stageInstruction, stageProblems, objections, verdict, timeoutsFrom, childTracking, projectContext, teamLines, codexWindowsSandbox, defaultCodexModel } from '../agents/agents.mjs';
+import { configKey, unseen, fileFingerprint, fileChanges, changeBriefing, usageDelta, threadContext, tooLarge, freshReasons, threadLogSize, compactedSince } from '../agents/agent-threads.mjs';
+import { absoluteAttachment } from '../projects/project-files.mjs';
+import { requestsCodex, assignments } from '../../public/routes.js';
 import { readQuestions, questionsEnabled, questionsMarkdown, questionsVersion } from './questions.mjs';
 import { runPairStage, pairInstruction } from './pair.mjs';
 import { runCollaboration } from './collaboration.mjs';

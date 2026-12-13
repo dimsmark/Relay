@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { git, gitAvailable, ensureRepo, baseline, addWorktree, commitWork, mergeAll, applyToFolder, destinationConflicts, changedFiles, omittedChanges, largeFile, diffText, discard, overlap, owns, inside, worktreeRoot, longPaths, gitFailure } from '../workspaces.mjs';
+import { git, gitAvailable, ensureRepo, baseline, addWorktree, commitWork, mergeAll, applyToFolder, destinationConflicts, changedFiles, omittedChanges, largeFile, diffText, discard, overlap, owns, inside, worktreeRoot, longPaths, gitFailure } from '../src/projects/workspaces.mjs';
 
 const has = await gitAvailable();
 const tmp = async name => fs.mkdtemp(path.join(os.tmpdir(), 'relay-ws-' + name + '-'));

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {openDesktopState} from '../desktop-state.mjs';
+import {openDesktopState} from '../src/platform/desktop-state.mjs';
 function fixture(t){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay ui state '));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));return dir;}
 test('desktop drafts, attachments, quotes and settings survive reopening with deletion tombstones',t=>{
   const dir=fixture(t),state=openDesktopState(dir);
