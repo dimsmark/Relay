@@ -12,6 +12,15 @@ const snapshot=id=>({project:projects.find(p=>p.id===id),projects,blockers,now:1
   sessions:[{id:'secret-a',project_id:'a',task_state:'running'},{id:'secret-b',project_id:'b',task_state:'asking'}],
   waiting:[],asking:9,token:'SECRET',activity:'SECRET'});
 
+test('embedded quotas preserve windows while excluding account metadata and raw errors',()=>{
+  const s=snapshot('a');
+  s.accountQuotas={codex:{updatedAt:1000,account:'SECRET',error:'SECRET',limits:[{label:'Weekly',usedPercent:79,resetAt:9000,token:'SECRET'},{label:'Invalid',usedPercent:null}]}};
+  const view=projectWidgetState(s,'boot');
+  assert.deepEqual(view.accountQuotas.codex,{updatedAt:1000,error:'Account limits unavailable',limits:[{label:'Weekly',usedPercent:79,resetAt:9000}]});
+  assert.ok(!JSON.stringify(view).includes('SECRET'));
+  assert.equal(view.accountQuotas.claude.limits.length,0);
+});
+
 test('same project names never combine task loads, children, attention or questions',()=>{
   const a=projectWidgetState(snapshot('a'),'boot'), b=projectWidgetState(snapshot('b'),'boot');
   assert.deepEqual(projectRunning(snapshot('a')).map(r=>r.task),[1]);

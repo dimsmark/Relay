@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-const here=import.meta.dirname,artifact=path.join(here,'app/target/release/bundle/nsis/Relay Desktop_0.1.0_x64-setup.exe');
+const here=import.meta.dirname,{version}=JSON.parse(await fs.readFile(path.join(here,'app/tauri.conf.json'),'utf8'));
+const artifact=path.join(here,'app/target/release/bundle/nsis/Relay Desktop_'+version+'_x64-setup.exe');
 for(const file of [path.join(here,'app/target/release/relay-desktop.exe'),artifact]){
   const result=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(here,'verify-signature.ps1'),'-Path',file],{encoding:'utf8',windowsHide:true,env:Object.fromEntries(Object.entries(process.env).filter(([key])=>key.toLowerCase()!=='psmodulepath'))}));
   if(result.status!=='Valid')throw Error(path.basename(file)+' is not validly signed. This is a prototype, not a release.');

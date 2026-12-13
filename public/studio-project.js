@@ -1,5 +1,6 @@
 // Project identity is the stored ID, never the display name or folder.
 import {widgetRows, featured, stagesFor} from './studio-running.js';
+import {studioQuotas} from './agent-quotas.js';
 
 export function projectRunning(snapshot) {
   const id=snapshot.project?.id;
@@ -18,8 +19,10 @@ export function projectWidgetState(s, instance) {
     // Marked like Relay's own project picker: projects with a running task show "● running".
     projects:(s.projects||[]).map(p=>({id:p.id,name:String(p.name||'').slice(0,80),running:busyProjects.has(p.id)})),
     agents:Object.fromEntries(ids.map(id=>[id,!!s.agents?.[id]])),
+    accountQuotas:studioQuotas(s.accountQuotas),
     limits:Object.fromEntries(ids.filter(id=>s.providerLimits?.[id]).map(id=>[id,{
-      resetAt:s.providerLimits[id].resetAt||null,model:s.providerLimits[id].model||null,reason:'Provider allowance reached.'}])),
+      resetAt:s.providerLimits[id].resetAt||null,model:s.providerLimits[id].model||null,
+      ...(Number.isFinite(s.providerLimits[id].manualWakeAt)?{manualWakeAt:s.providerLimits[id].manualWakeAt}:{}),reason:'Provider allowance reached.'}])),
     models:Object.fromEntries(ids.map(id=>[id,typeof s.settings?.[id+'Model']==='string'?s.settings[id+'Model'].slice(0,80):''])),
     running,active:active?{...active,phase:active.phase||active.stage}:null,
     attention:sessions.filter(r=>['error','stopped','interrupted','paused','blocked','asking','waiting_limit'].includes(r.task_state)&&!busySessions.has(r.id)).length,

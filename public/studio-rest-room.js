@@ -1,6 +1,6 @@
 import {accent,canvas,texture} from './studio-room.js';
 import {propKit,ambientClock,resetProgress} from './studio-ambient.js';
-import {restReason} from './studio-limits.js';
+import {restReason,effectiveLimit} from './studio-limits.js';
 import {enlargeUpperRoom,upperZ} from './studio-wings.js';
 
 // A separate, connected quiet room. The workshop keeps its original coordinates.
@@ -118,7 +118,7 @@ export function buildRestRoom(T) {
         mesh.position.y=1.6+j*.3+(phase*.18% .4);
         mesh.position.x=effect.x+.7+j*.22+Math.sin(phase*.6+j)*.06;
       });
-      const progress=resetProgress(input.limits?.[id],Date.now()+(input.skew||0));
+      const progress=resetProgress(effectiveLimit(input,id),Date.now()+(input.skew||0));
       effect.status.mesh.visible=sleeping&&restReason(input,id)==='limit'&&progress!==null;
       if(effect.status.mesh.visible)effect.status.redraw(progress);
       if(effect.status.mesh.visible){

@@ -1116,6 +1116,8 @@ export function openStore(directory, defaultFolder) {
   // Project connections, pinned references, Gallery briefs/reviews and side chats keep their own tables.
   const extras={...connectionStore(db),...referenceStore(db),...galleryStore(db),...sideChatStore(db),...relayImportStore(db,path.join(directory,'relay.sqlite'))};
   const todos=todoStore(db);
+  // Tasks waiting for a slot in any project (an application update waits for these too).
+  extras.queuedCount=()=>db.prepare("SELECT count(*) n FROM tasks WHERE state='queued'").get().n;
   return {...extras,...todos,collaborationWork,saveCollaborationWork,continueCollaboration,pairWork,savePairWork,pairWorkFor,relayNote,savePermission,permission,permissionsFor,settings, projects, project, createProject, get defaultProject(){return defaultProject;}, renameProject, deleteProject, renameSession, sessions, session, messages, tasks, task, begin, startAgent, recordUsage, analytics,
     claudeSession,claudeAttachment,attachClaude,claudeStarted,finishClaude,agentThread,saveAgentThread,resetAgentThread,agentThreads,
     phonePairing,rememberPhoneAddress,rememberPhoneSession,providerLimits,setProviderLimit,wakeAgent,messagePage,messageControls,

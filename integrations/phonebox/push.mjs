@@ -4,6 +4,9 @@
 import {PUSH_KEY, phoneboxStatus, offlineStatus, changeKey} from './feed.mjs';
 
 export const DEFAULT_URL = 'http://127.0.0.1:8765';
+// Two Relays can run on one PC (the browser version and the desktop app) and PhoneBox keeps a single value, so there
+// is one sender: while the browser Relay's Studio viewer runs it sends one status for both, and the desktop app's
+// own feed stays silent (yieldTo). Two senders could overwrite each other however they took turns.
 
 export function loopbackUrl(text) {
   let u;
@@ -14,12 +17,24 @@ export function loopbackUrl(text) {
 }
 
 // read(): the studio widget's state (throws while Relay is unreachable). Call tick() every few seconds.
+// yieldTo(): optional; resolves true while another sender covers this Relay. This feed then contacts PhoneBox not at
+// all, and sends its current value again once that sender is gone.
+// sentElsewhere(): optional; resolves the time another feed last delivered a status (or null). If that is later than
+// this feed's last send began, the other value may have replaced this one in PhoneBox, so this one is sent again.
 export function phoneboxFeed({url = DEFAULT_URL, key = PUSH_KEY, read, fetchImpl = globalThis.fetch, now = Date.now,
-  heartbeatMs = 30000, probeMs = 15000} = {}) {
+  heartbeatMs = 30000, probeMs = 15000, yieldTo = null, sentElsewhere = null} = {}) {
   const base = loopbackUrl(url);
   if (!base) throw new Error('PhoneBox address must be http on this PC (127.0.0.1 or localhost)');
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(key)) throw new Error('PhoneBox push key may only use letters, digits, . _ and - (up to 64)');
-  let available = false, probed = -Infinity, lastKey = null, lastSent = -Infinity, busy = false;
+  let available = false, probed = -Infinity, lastKey = null, lastSent = -Infinity, lastStart = -Infinity, busy = false;
+  // For Settings: what the last tick did and what was last delivered. value/sub are the fixed summary texts of
+  // feed.mjs, never project or request text.
+  let last = null;
+  const note = (result, payload) => {
+    last = {result, at: now(), sentAt: Number.isFinite(lastSent) ? lastSent : null,
+      value: payload ? payload.value : last?.value ?? null, sub: payload ? payload.sub : last?.sub ?? null};
+    return result;
+  };
   const timeout = ms => AbortSignal.timeout(ms);
   async function probe() {
     probed = now();
@@ -34,11 +49,17 @@ export function phoneboxFeed({url = DEFAULT_URL, key = PUSH_KEY, read, fetchImpl
     if (busy) return 'busy';
     busy = true;
     try {
-      if (!available && (now() - probed < probeMs || !await probe())) return 'no-phonebox';
+      if (yieldTo && await yieldTo().catch(() => false)) { lastKey = null; return note('yielded'); }
+      if (!available && (now() - probed < probeMs || !await probe())) return note('no-phonebox');
       let payload;
       try { payload = phoneboxStatus(await read(), now()); } catch { payload = offlineStatus(now()); }
       const k = changeKey(payload);
-      if (k === lastKey && now() - lastSent < heartbeatMs) return 'unchanged';
+      if (sentElsewhere && lastKey !== null) {
+        const other = Number(await sentElsewhere().catch(() => null));
+        if (other > lastStart) lastKey = null;
+      }
+      if (k === lastKey && now() - lastSent < heartbeatMs) return note('unchanged', payload);
+      lastStart = now();
       try {
         const r = await fetchImpl(base + '/api/push/' + key, {method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(payload), signal: timeout(3000)});
@@ -46,11 +67,11 @@ export function phoneboxFeed({url = DEFAULT_URL, key = PUSH_KEY, read, fetchImpl
       } catch {
         // PhoneBox closed or refused it: look for it again later, and send the current value once it is back.
         available = false; probed = now(); lastKey = null;
-        return 'failed';
+        return note('failed');
       }
       lastKey = k; lastSent = now();
-      return payload.relay.online ? 'sent' : 'sent-offline';
+      return note(payload.relay.online ? 'sent' : 'sent-offline', payload);
     } finally { busy = false; }
   }
-  return {tick, get available() { return available; }};
+  return {tick, get available() { return available; }, get last() { return last; }};
 }

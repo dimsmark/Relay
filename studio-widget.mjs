@@ -8,7 +8,7 @@ import {promisify} from 'node:util';
 import os from 'node:os';
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {loadAssets} from './assets.mjs';
-import {featured,stagesFor,widgetRows} from './public/studio-running.js';
+import {widgetState,mergeSnapshots,pickProject,combinedView,advertisedDesktop,DEFAULT_ADVERTISE_FILE,DESKTOP_PREFIX} from './studio-state.mjs';
 import {projectCache,projectWidgetState} from './public/studio-project.js';
 import {phoneboxFeed,DEFAULT_URL as PHONEBOX_URL} from './integrations/phonebox/push.mjs';
 
@@ -26,44 +26,49 @@ if(process.argv.includes('--background')) {
   const allowed=new Set(['studio-widget.html','studio-sprites.js','studio-widget.js','studio-widget.css','style.css','studio.js','studio3d.js','studio-life.js','studio-hud.js','studio-limits.js','agent-context.js','markdown.js','studio-room.js','studio-rest-room.js','studio-lounge.js','studio-ambient.js','studio-wings.js','studio-audio.js','studio-controls.js','studio-helpers.js','studio.png','three.module.js','three.core.js','routes.js','studio-running.js','studio-project.js','icon.svg'].map(x=>'/'+x));
   const ids=['codex','claude'];
   allowed.add('/studio-widget-restart.js');
-  let cached=null, checked=0, pending=null;
-  async function state() {
-    if(cached&&Date.now()-checked<1500)return cached;
-    if(pending)return pending;
-    pending=(async()=>{
-      const get=async suffix=>{const r=await fetch(relay+suffix,{signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error('Relay unavailable');return r.json();};
-      const s=await get('/api/state');
-      // Every running task in every project (Relay's snapshot lists them all as restart blockers). Built
-      // field by field: the project's name (you allowed project names on 2026-12-03), agent, stage and
-      // timing, helper count. Never the request, session title, folder path, prompts or messages.
-      const running=widgetRows(s.blockers,ids);
-      const busySessions=new Set((s.blockers||[]).map(r=>r.session));
-      // The task the room shows unless the viewer picks another: the most recently started.
-      const a=featured(running);
-      const limits=Object.fromEntries(ids.filter(id=>s.providerLimits?.[id]).map(id=>[id,{resetAt:s.providerLimits[id].resetAt||null,model:s.providerLimits[id].model||null,reason:'Provider allowance reached.'}]));
-      // Explicit field selection keeps tokens, settings, prompts, conversations and the activity log
-      // (commands, file names) off this origin. Only project names, stage, timing and counts are shared.
-      // Model names only (the model Relay launches next per agent), so a limit on another model does not put the agent to sleep.
-      const models=Object.fromEntries(ids.map(id=>[id,typeof s.settings?.[id+'Model']==='string'?s.settings[id+'Model'].slice(0,80):'']));
-      cached={instance,now:s.now,agents:Object.fromEntries(ids.map(id=>[id,!!s.agents?.[id]])),limits,models,
-        running,active:a?{...a,phase:a.stage}:null,
-        attention:Number(s.sessions?.filter(x=>['error','stopped','interrupted','paused','blocked','asking','waiting_limit'].includes(x.task_state)&&!busySessions.has(x.id)).length)||0,
-        // Tasks in any project whose agent asked questions and waits for the answer form.
-        asking:Number(s.asking)||0,
-        stages:a?stagesFor(a).map(({agent,stage,status})=>({agent,stage,status})):[],
-        waiting:Array.from({length:Math.min(s.waiting?.length||0,100)},()=>({}))};
-      checked=Date.now();return cached;
-    })().finally(()=>{pending=null;});
-    return pending;
-  }
-  const projectState=projectCache(async project=>{
-    const suffix=project===null?'':'?project='+encodeURIComponent(project);
-    const r=await fetch(relay+'/api/state'+suffix,{signal:AbortSignal.timeout(5000)});
-    if(!r.ok)throw Object.assign(Error(r.status===404?'Project not found':'Waiting for Relay'),{status:r.status===404?404:503});
-    const s=await r.json();
-    if(!s.project?.id || (project!==null&&s.project.id!==project))throw Object.assign(Error('Project not found'),{status:404});
-    return projectWidgetState(s,instance);
+  allowed.add('/agent-quotas.js');
+  // Two sources: the browser Relay that started this viewer, and the desktop app while it advertises itself
+  // (Settings → "Send status to PhoneBox" there; studio-state.mjs). Only the real viewer reads the shared file; a
+  // test copy on another port reads one only when RELAY_STUDIO_ADVERTISE names it.
+  const advertiseFile=process.env.RELAY_STUDIO_ADVERTISE||(port===4318?DEFAULT_ADVERTISE_FILE:null);
+  const failure=status=>Object.assign(Error(status===404?'Project not found':'Waiting for Relay'),{status});
+  let desktopSeen=null;// {boot, url, at}: the desktop app this viewer last read
+  const browserRelay=projectCache(async project=>{
+    const r=await fetch(relay+'/api/state'+(project===null?'':'?project='+encodeURIComponent(project)),{signal:AbortSignal.timeout(5000)});
+    if(!r.ok)throw failure(r.status===404?404:503);
+    return r.json();
   });
+  // null while no desktop app is advertised or it does not answer as the advertised one.
+  const desktopRelay=projectCache(async project=>{
+    const ad=advertiseFile&&advertisedDesktop(advertiseFile);
+    if(!ad)return null;
+    let r;
+    try{r=await fetch(ad.url+'/api/state'+(project===null?'':'?project='+encodeURIComponent(project)),{signal:AbortSignal.timeout(3000)});}catch{return null;}
+    if(r.status===404&&project!==null)throw failure(404);
+    if(!r.ok)return null;
+    const s=await r.json().catch(()=>null);
+    if(s?.app!=='Relay'||s.appProfile!=='desktop'||s.boot!==ad.boot)return null;
+    desktopSeen={boot:ad.boot,url:ad.url,at:Date.now()};
+    return s;
+  });
+  const desktopFresh=()=>desktopSeen&&Date.now()-desktopSeen.at<10000?desktopSeen:null;
+  const both=()=>Promise.all([browserRelay(null).catch(()=>null),desktopRelay(null).catch(()=>null)]);
+  // The shape is shared with the desktop app's own PhoneBox feed (studio-state.mjs).
+  async function state(){
+    const [a,d]=await both();
+    if(!a&&!d)throw Error('Relay unavailable');
+    return widgetState(mergeSnapshots(a,d),instance,ids);
+  }
+  // project: null (none chosen: the busiest, see pickProject), a browser Relay project id, or "desktop:<id>".
+  const projectState=async project=>{
+    const [a,d]=await both();
+    const target=project===null?pickProject(a,d,ids):project.startsWith(DESKTOP_PREFIX)?{desktop:true,id:project.slice(DESKTOP_PREFIX.length)}:{desktop:false,id:project};
+    if(!target)throw failure(503);
+    const s=await (target.desktop?desktopRelay:browserRelay)(target.id);
+    if(!s)throw failure(503);// the desktop app is closed or its switch is off
+    if(s.project?.id!==target.id)throw failure(404);
+    return combinedView(projectWidgetState(s,instance),{desktop:target.desktop,a:target.desktop?a:s,d:target.desktop?s:d},ids);
+  };
   async function sendProjectState(req,res){
     try{
       const params=new URL(req.url,'http://localhost').searchParams;
@@ -88,7 +93,8 @@ if(process.argv.includes('--background')) {
       res.writeHead(202);res.end();return;
     }
     if(req.method!=='GET'){res.writeHead(405);res.end();return;}
-    if(name==='/health'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({app:'Relay studio widget',instance}));return;}
+    if(name==='/health'){res.setHeader('Content-Type','application/json');// sender/desktop: the desktop app stops its own PhoneBox feed while this viewer sends and reads it.
+      res.end(JSON.stringify({app:'Relay studio widget',instance,phonebox:feed?.last||null,sender:!!feed,desktop:desktopFresh()?.boot||null}));return;}
     if(name==='/state'){
       return sendProjectState(req,res);
     }
@@ -143,12 +149,19 @@ if(process.argv.includes('--background')) {
   // PhoneBox delivers to the phone over its USB or Wi-Fi link. Only the viewer on the default port does this, so a
   // test copy on another port never writes to the real PhoneBox unless RELAY_PHONEBOX_URL names one.
   // RELAY_PHONEBOX_PUSH=0 turns it off.
+  let feed=null;
   function startPhoneBoxFeed(){
     if(process.env.RELAY_PHONEBOX_PUSH==='0')return;
     const url=process.env.RELAY_PHONEBOX_URL||(port===4318?PHONEBOX_URL:null);
     if(!url)return;
-    let feed;
-    try{feed=phoneboxFeed({url,read:state});}catch(e){console.error('PhoneBox feed: '+e.message);return;}
+    // If the desktop app's own feed delivered after this one last sent (it had not noticed this viewer yet), send again.
+    const sentElsewhere=async()=>{
+      const d=desktopFresh();
+      if(!d)return null;
+      const r=await fetch(d.url+'/api/phonebox',{signal:AbortSignal.timeout(1500)});
+      return r.ok?(await r.json()).feed?.sentAt??null:null;
+    };
+    try{feed=phoneboxFeed({url,read:state,sentElsewhere});}catch(e){console.error('PhoneBox feed: '+e.message);return;}
     const loop=async()=>{if(replacing)return;try{await feed.tick();}catch{}setTimeout(loop,3000).unref();};
     loop();
   }

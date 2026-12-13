@@ -175,6 +175,8 @@ test('desktop profile blocks excluded routes and controls while keeping Studio a
   }
   const denied=await post(ready.url,s.token,'/api/connections',{project:s.project.id,action:'check',id:'phonebox'});
   assert.equal(denied.status,404);
+  // The PhoneBox feed ships but is off until the user turns it on in Settings: no feed, no check, no traffic.
+  assert.deepEqual(await (await fetch(ready.url+'/api/phonebox')).json(),{desktop:true,sender:'app',enabled:false,blocked:false,check:null,feed:null});
   const connections=await (await fetch(ready.url+'/api/connections?project='+s.project.id)).json();
   assert.deepEqual(connections.builtIn.map(c=>c.id),['folder','git','claude','codex','alerts']);
   const html=await (await fetch(ready.url+'/')).text();

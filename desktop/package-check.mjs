@@ -20,7 +20,9 @@ assert.ok(files.has('app/desktop/notices/rust-dependencies.json'),'Dependency so
 assert.deepEqual([...files].sort(),[...manifest.files.map(f=>f.path),'manifest.json'].sort());
 for(const item of manifest.files){
   assert.ok(!/(?:^|\/)(?:\.relay|relay-attachments|test|checks|docs|node_modules|\.git)(?:\/|$)/.test(item.path),item.path);
-  assert.ok(!/^app\/(?:integrations\/(?:phonebox|dots)\/|(?:dots-export|studio-widget)\.mjs)/.test(item.path),'Excluded desktop dependency: '+item.path);
+  assert.ok(!/^app\/(?:integrations\/dots\/|(?:dots-export|studio-widget)\.mjs)/.test(item.path),'Excluded desktop dependency: '+item.path);
+  // PhoneBox: only the opt-in status feed and the importable page ship; the page builder and its source stay out.
+  if(item.path.startsWith('app/integrations/'))assert.ok(['app/integrations/phonebox/push.mjs','app/integrations/phonebox/feed.mjs','app/integrations/phonebox/relay-studio-page.json'].includes(item.path),'Excluded desktop dependency: '+item.path);
   assert.ok(!item.path.startsWith('app/public/studio-widget'),'Standalone viewer must not ship: '+item.path);
   const bytes=await fs.readFile(path.join(resources,item.path));
   assert.equal(bytes.length,item.bytes,item.path);
@@ -34,4 +36,10 @@ assert.equal(conf.bundle.windows.webviewInstallMode.type,'offlineInstaller');
 assert.equal(conf.bundle.windows.nsis.installMode,'currentUser');
 assert.notEqual(conf.productName,'Relay','Installer directory must differ from the Relay data directory');
 assert.deepEqual(conf.app.security.capabilities,[],'No native capabilities granted to remote app content');
+// In-app updates: signed artifacts, an HTTPS feed, and Relay's public update key. Plain HTTP is accepted by the
+// plugin only so the host's own rule (desktop/app/src/main.rs, allowed_feed) can admit a loopback test feed.
+assert.equal(conf.bundle.createUpdaterArtifacts,true,'Installers must carry an update signature');
+assert.ok(conf.plugins.updater.endpoints.length===1&&conf.plugins.updater.endpoints[0].startsWith('https://github.com/'),'Update feed must be the HTTPS release feed');
+assert.match(Buffer.from(conf.plugins.updater.pubkey,'base64').toString(),/minisign public key/,'Update public key must be configured');
+assert.ok(files.has('app/app-update.mjs'),'Update sequence must ship');
 console.log(`Package audit passed: ${manifest.files.length} hashed resources, imports present, private data excluded, offline WebView2 and separate install/data folders.`);

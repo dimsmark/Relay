@@ -56,7 +56,7 @@ function Get-Plan {
     Receipt        = $receipt
     Installer      = Join-Path $Root ($receipt.artifact -replace '/', '\')
     StagedManifest = Join-Path $PSScriptRoot 'resources\manifest.json'
-    BuiltExe       = Join-Path $PSScriptRoot 'app\target\release\relay-desktop.exe'
+    BuiltExe       = if ($receipt.PSObject.Properties['nativeArtifact']) { Join-Path $Root ($receipt.nativeArtifact -replace '/', '\') } else { Join-Path $PSScriptRoot 'app\target\release\relay-desktop.exe' }
     InstallDir     = $installDir
     Exe            = Join-Path $installDir 'relay-desktop.exe'
     Node           = $node
@@ -87,7 +87,11 @@ function Test-Artifact([object]$Plan) {
 
 # ---------- The running app ----------
 function Get-RelayProcesses([object]$Plan) {
-  @(Get-CimInstance Win32_Process -Filter "Name='relay-desktop.exe'" | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $Plan.Exe) })
+  # WMI can omit processes even when local process enumeration still sees them.
+  # Never mistake that for an idle/closed app and install over active work.
+  @(Get-Process -Name 'relay-desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -ieq $Plan.Exe) } | ForEach-Object {
+    [pscustomobject]@{ ProcessId = $_.Id; ExecutablePath = $_.Path; SessionId = $_.SessionId }
+  })
 }
 function Get-Api {
   $file = Join-Path $DataDir 'desktop.json'
@@ -198,7 +202,9 @@ function Test-Installed([object]$Plan) {
   }
   $node = Join-Path $resources 'runtime\node.exe'
   if (-not (Test-Path -LiteralPath $node) -or (Get-Sha256 $node) -ne $manifest.runtime.sha256) { $problems += 'bundled Node runtime differs from the manifest' }
-  if (Test-Path -LiteralPath $Plan.BuiltExe) {
+  if ($Plan.Receipt.PSObject.Properties['nativeSha256']) {
+    if ((Get-Sha256 $Plan.Exe) -ne $Plan.Receipt.nativeSha256) { $problems += 'relay-desktop.exe differs from the receipt' }
+  } elseif (Test-Path -LiteralPath $Plan.BuiltExe) {
     $builtNewer = (Get-Item -LiteralPath $Plan.BuiltExe).LastWriteTimeUtc -gt (Get-Item -LiteralPath $Plan.Installer).LastWriteTimeUtc
     if (-not $builtNewer -and (Get-Sha256 $Plan.Exe) -ne (Get-Sha256 $Plan.BuiltExe)) { $problems += 'relay-desktop.exe differs from the built executable' }
   }
@@ -405,6 +411,15 @@ try {
   $problems = @(Test-Installed $plan)
   if ($problems.Count) { throw "Installed files do not match the staged build: $(($problems | Select-Object -First 8) -join '; ')" }
   Add-Step 'files' "All installed resources, the Node runtime and relay-desktop.exe match the staged build."
+
+  # Keep the bootstrap installer, so the first OTA update can offer the previous version on failure.
+  if ($plan.Receipt.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid bootstrap version in the build receipt.' }
+  $keptFolder = Join-Path $DataDir 'updates'
+  New-Item -ItemType Directory -Path $keptFolder -Force | Out-Null
+  $keptInstaller = Join-Path $keptFolder ("Relay-Desktop_{0}_x64-setup.exe" -f $plan.Receipt.version)
+  Copy-Item -LiteralPath $plan.Installer -Destination $keptInstaller -Force
+  if ((Get-Sha256 $keptInstaller) -ne $plan.Receipt.sha256) { throw 'The kept bootstrap installer failed its hash check.' }
+  Add-Step 'recovery installer' 'Kept the verified bootstrap installer for recovery after a future OTA update.'
 
   # 7. Reopen and check the startup repair.
   Start-Relay $plan

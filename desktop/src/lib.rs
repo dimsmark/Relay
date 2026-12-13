@@ -32,6 +32,30 @@ struct FolderRequest {
     id: String,
 }
 
+/// Answers the backend's application-update requests ("check", "download", "install").
+/// The second argument reports progress while the request runs. Called on its own thread.
+pub type UpdateHandler = Arc<
+    dyn Fn(&str, &(dyn Fn(serde_json::Value) + Send + Sync)) -> std::result::Result<serde_json::Value, String>
+        + Send
+        + Sync,
+>;
+
+#[derive(Deserialize)]
+struct UpdateRequest {
+    id: String,
+    action: String,
+}
+
+/// What the host offers the backend beyond process supervision.
+#[derive(Clone, Default)]
+pub struct Hooks {
+    pub folder_picker: Option<FolderPicker>,
+    /// Present only in an installed app that can update itself.
+    pub updater: Option<UpdateHandler>,
+    /// The installed application version, passed to the backend when `updater` is present.
+    pub app_version: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub node: PathBuf,
@@ -129,11 +153,34 @@ impl Backend {
         stopping: &AtomicBool,
         folder_picker: Option<FolderPicker>,
     ) -> Result<Self> {
+        Self::start_with(
+            config,
+            stopping,
+            Hooks {
+                folder_picker,
+                ..Hooks::default()
+            },
+        )
+    }
+
+    /// Like `start_hosted`, and also answers the backend's application-update requests.
+    pub fn start_with(config: &Config, stopping: &AtomicBool, hooks: Hooks) -> Result<Self> {
+        let Hooks {
+            folder_picker,
+            updater,
+            app_version,
+        } = hooks;
         if stopping.load(Ordering::SeqCst) {
             return Err("Desktop startup cancelled.".into());
         }
         let job = job::Job::new()?;
-        let mut child = Command::new(&config.node)
+        let mut command = Command::new(&config.node);
+        // Never inherited: only this host decides whether the backend may offer updates.
+        command.env_remove("RELAY_APP_VERSION");
+        if let (Some(_), Some(version)) = (&updater, &app_version) {
+            command.env("RELAY_APP_VERSION", version);
+        }
+        let mut child = command
             .arg(config.app_root.join("desktop/bootstrap.mjs"))
             .current_dir(&config.app_root)
             .env("RELAY_APP_ROOT", &config.app_root)
@@ -225,6 +272,42 @@ impl Backend {
                             let _ = writeln!(stream, "RELAY_DESKTOP_FOLDER_RESULT {response}");
                             let _ = stream.flush();
                         }
+                    });
+                } else if let Some(json) = line.strip_prefix("RELAY_DESKTOP_UPDATE ") {
+                    let Ok(request) = serde_json::from_str::<UpdateRequest>(json) else {
+                        continue;
+                    };
+                    if !accepting.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let (handler, input, accepting) =
+                        (updater.clone(), input.clone(), accepting.clone());
+                    // Checks and downloads take a while; keep reading backend output meanwhile.
+                    thread::spawn(move || {
+                        let write = |prefix: &str, value: serde_json::Value| {
+                            if accepting.load(Ordering::SeqCst)
+                                && let Ok(mut stream) = input.lock()
+                            {
+                                let _ = writeln!(stream, "{prefix} {value}");
+                                let _ = stream.flush();
+                            }
+                        };
+                        let id = request.id.clone();
+                        let progress = |mut value: serde_json::Value| {
+                            if let Some(object) = value.as_object_mut() {
+                                object.insert("id".into(), id.clone().into());
+                            }
+                            write("RELAY_DESKTOP_UPDATE_PROGRESS", value);
+                        };
+                        let response = match handler.map(|run| run(&request.action, &progress)) {
+                            Some(Ok(result)) => serde_json::json!({"id": request.id, "result": result}),
+                            Some(Err(error)) => serde_json::json!({"id": request.id, "error": error}),
+                            None => serde_json::json!({
+                                "id": request.id,
+                                "error": "This host cannot update Relay.",
+                            }),
+                        };
+                        write("RELAY_DESKTOP_UPDATE_RESULT", response);
                     });
                 } else {
                     eprintln!("{line}");

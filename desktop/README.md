@@ -18,7 +18,7 @@ Read `HANDOFF.md` for Claude's current handoff and `RELEASE-CHECKLIST.md` for ex
 - Restart preserves the URL and data lock. Unexpected exits show a recovery shell. Closing during startup cancels promptly; shutdown allows three seconds before terminating the owned process tree. A Windows Job Object removes backend descendants if the host crashes.
 - Backend token, Host and Origin checks stay in force. Main-window navigation is limited to the owned origin; HTTP(S) popup links open in the normal browser. No native capability is granted to the HTTP page. Setup commands separately validate the local window and origin.
 - Desktop startup suppresses detached Studio and automatic browser opening. Phone access is off by default and restores only after explicitly enabling it in Settings. In-app Studio and optional ntfy alerts remain available.
-- Desktop routes reject PhoneBox checks, Dots previews and the standalone viewer. Their built-in connection entries and Dots controls are hidden; standalone viewer entry files are omitted from the package. The browser version retains its existing features.
+- Desktop routes reject Dots previews and the standalone viewer. Their built-in connection entries and Dots controls are hidden; standalone viewer entry files are omitted from the package. PhoneBox is handled in Settings → PhoneBox status widget: the app sends its own status only while “Send status to PhoneBox” is on (off by default), and “Check now” is the only other PhoneBox request. The browser version retains its existing features.
 - Settings → Agent setup discovers installed programs, saves manual executable paths and checks version/sign-in on request. Checks and actual tasks use the same resolver. A saved program that goes missing is reported instead of silently replaced. Auth output is not stored; locally detected sign-in does not verify network, model access or project tools. Blank model settings resolve to explicit defaults: gpt-6-astra for Codex and sonnet for Claude. New-session setup displays the effective model selections.
 - Each agent has an install/sign-in guide with copyable PowerShell commands. Sign-in uses the selected program, including the private runtime for npm shims. Copying never runs a command. Windows tools checks report PowerShell, Git and optional Git Bash separately; they do not install software, launch providers or validate provider shell configuration. Desktop also offers reviewed terminal launch, cancellation and recheck after sign-in. Opening Settings never installs anything.
 - Explicit staging excludes `.relay`, attachments, agent homes, tests, development screenshots and credentials. A hash manifest and import audit check the payload.
@@ -76,6 +76,18 @@ Repeat supervisor checks with absolute `RELAY_CHECK_APP` pointing at `desktop/re
 
 `app-check.mjs` passed on December 9 using hidden debug-only windows, without desktop input or activation of visible windows. It covers Tauri event loop/window construction, packaged runtime, persisted origin, second-instance exit, backend restart, crash cleanup, occupied-port fallback and retryable startup errors. This does not establish visual correctness or folder-picker completion.
 
+## In-app updates
+
+The installed app updates itself from the public GitHub releases of `dimsmark/Relay` (Settings → Updates).
+
+- **Who does what:** the native host (`desktop/app/src/main.rs`, Tauri updater plugin) checks the feed, downloads and verifies the installer's signature against the public key in `desktop/app/tauri.conf.json`, and runs it. The page has no native access; it talks to the backend (`app-update.mjs`, `/api/app-update`), which asks the host over the private pipe.
+- **Install sequence:** wait for running and queued tasks (“Update when agents finish”) or go at once (“Restart and update”); pause new starts; the page saves drafts; the database is copied to `relay.sqlite.before-update-<time>`; `update-pending.json` is written; the host stops the backend and runs the installer, which reopens Relay.
+- **If the updated app cannot start its workspace:** the failure screen offers to restore that database copy and to reinstall the previous version from `<data>/updates/` (kept only for versions that arrived through the updater).
+- **Signing key:** `~/.tauri/relay-updater.key`, outside the repository. Every build needs it (`TAURI_SIGNING_PRIVATE_KEY` or that file). Keep a backup: without it, installed copies can never accept another update. This is separate from Windows code signing.
+- **Releasing:** `node desktop/publish.mjs <version> --notes notes.md` tests, builds, signs and publishes a new OTA release. See [PUBLISHING.md](PUBLISHING.md) for dry runs, prerequisites and resuming uploads. `desktop/release.mjs` remains the build-only preparation command; ordinary builds do not publish.
+- **Testing against a local feed:** start the installed app with `RELAY_UPDATE_FEED` set to `http://127.0.0.1:<port>/latest.json` (or any HTTPS address). The signature is still required. `RELAY_UPDATE_AUTO=0` turns automatic checks off.
+- **Checks:** `node --test test/app-update.test.mjs`, `node desktop/update-browser-check.mjs`, and the Rust unit tests in `desktop/app`.
+
 ## Supervisor-only usage
 
 ```powershell
@@ -86,13 +98,15 @@ The host emits a JSON ready event. Send `stop` on stdin, close stdin or press Ct
 
 ## Release status
 
+OTA checks: `node desktop/update-native-check.mjs` exercises the real updater's download/signature handling using a separate debug identity. `node desktop/update-isolated-build.mjs` and `node desktop/update-isolated-check.mjs` build and install a separate `Relay OTA Check` application for a real 0.2.0 → 0.2.1 upgrade and recovery. The isolated check requires a fresh `%LOCALAPPDATA%/local.relay.desktop.ota-check` folder and retains its test data and screenshots for inspection. It never uses the production Relay identity or executable name. `node desktop/update-github-check.mjs 0.2.1` verifies the public feed and exact signed installer through the separate debug 0.2.0 host, without installing.
+
 See `RELEASE-CHECKLIST.md` and `acceptance.json`. No signing certificate was supplied. The December 9 bundled-app smoke requests passed for both Codex and Claude. A real two-agent read-only handoff and active-provider Stop/Retry with new direction also passed. Interactive provider onboarding, editing collaboration, shutdown during real-provider work, native window/folder-picker behavior, clean Windows installation/upgrade/uninstall and network/phone acceptance remain pending.
 
 `npm run build:signed --prefix desktop` requires `RELAY_SIGN_THUMBPRINT` and `RELAY_SIGN_TIMESTAMP` for an already installed signing identity. `npm run check:release --prefix desktop` verifies app/installer signatures and acceptance against the exact artifact checksum. It deliberately rejects the current unsigned prototype.
 
 Explicit persistent apps: **Settings → Desktop actions → Open project in another app** reviews an absolute `.exe` path and passes the project folder as one argument. Rust launches it outside the backend Job Object. Other applications launched by agent tools still end with Relay; existing unrelated processes are unaffected.
 
-The package includes the opt-in phone listener and local QR generator. It excludes PhoneBox, Dots backend modules and standalone Studio entry files; browser builds retain their optional features. Dependency notices are in `desktop/notices/` and bundled resources. WebView2's installer pin/signature and generated NSIS input are checked in the build; installed Evergreen updates remain managed by Microsoft.
+The package includes the opt-in phone listener and local QR generator. It includes the opt-in PhoneBox status feed (`integrations/phonebox/push.mjs`, `feed.mjs` and the importable page file) and excludes the PhoneBox page builder, Dots backend modules and standalone Studio entry files; browser builds retain their optional features. Dependency notices are in `desktop/notices/` and bundled resources. WebView2's installer pin/signature and generated NSIS input are checked in the build; installed Evergreen updates remain managed by Microsoft.
 
 ### Phone access on the same Wi-Fi
 

@@ -1,7 +1,8 @@
 import {projectSelection} from './studio-project.js';
 import {startStudio,people,drawPerson} from './studio.js';
 import {featured,agentLoad,stagesFor} from './studio-running.js';
-import {sleeping,otherModelLimited} from './studio-limits.js';
+import {restReason,quotaUncertain,otherModelLimited} from './studio-limits.js';
+import {studioQuotaHTML} from './agent-quotas.js';
 const connection=document.querySelector('#connection'), strip=document.querySelector('#widgetStatus');
 const instance=document.querySelector('meta[name="studio-instance"]').content;
 let timer, last=null, lastOk=0, failures=0, pick=null;
@@ -40,18 +41,19 @@ function roster(s){
     const on=s.active?.lanes?.some(l=>l.state==='running')?!!lane:s.active?.agent===key;
     const away=(s.running||[]).filter(r=>r.agent===key&&r.id!==s.active?.id).length;
     const available=s.agents?.[key],lim=s.limits?.[key],model=s.models?.[key];
-    const status=on?((lane?lane.phase:s.active.phase)||'Working'):available===false?'Offline':away?(away>1?'Other tasks ×'+away:'Other task'):sleeping(lim,now,model)?'Asleep':available?(otherModelLimited(lim,now,model)?'Idle · '+lim.model+' limited':'Idle'):'Offline';
-    return [key,on,status,on||away?'busy':available?'':'off',p];
+    const status=on?((lane?lane.phase:s.active.phase)||'Working'):available===false?'Offline':away?(away>1?'Other tasks ×'+away:'Other task'):restReason(s,key,now)==='limit'?'Asleep':quotaUncertain(s,key,now)?'Limits stale \u00b7 availability unknown':available?(otherModelLimited(lim,now,model)?'Idle · '+lim.model+' limited':'Idle'):'Offline';
+    return [key,on,status,on||away?'busy':available?'':'off',p,studioQuotaHTML(s.accountQuotas?.[key],now,failures>1)];
   });
-  const key=JSON.stringify(html.map(r=>r.slice(0,4)));
+  const key=JSON.stringify(html.map(r=>[...r.slice(0,4),r[5]]));
   if(rosterEl.dataset.key===key)return;
   rosterEl.dataset.key=key;
-  rosterEl.replaceChildren(...html.map(([id,on,status,cls,p])=>{
+  rosterEl.replaceChildren(...html.map(([id,on,status,cls,p,quotaHTML])=>{
     const card=document.createElement('div');card.className='party'+(on?' on':'');card.dataset.agent=id;card.style.setProperty('--agent',p.color);
     const portrait=document.createElement('span');portrait.className='portrait';const c=document.createElement('canvas');portrait.append(c);drawPerson(c,id);
     const who=document.createElement('span');who.className='who';const name=document.createElement('strong');name.textContent=p.name;const role=document.createElement('small');role.textContent=p.role;who.append(name,role);
     const state=document.createElement('span');state.className='state '+cls;state.textContent=status;
-    card.append(portrait,who,state);return card;
+    const quotas=document.createElement('span');quotas.className='studio-quotas';quotas.innerHTML=quotaHTML;
+    card.append(portrait,who,quotas,state);return card;
   }));
 }
 // The working agent's portrait animates, like Relay's team strip (still under reduced motion).
@@ -93,7 +95,7 @@ async function poll(){
     if(r.status===404&&fromMemory){remembered.set(null);projectId=null;fromMemory=false;setTimeout(poll,0);return;}// the remembered project was removed
     if(r.status===404){
       update({projectId:null,agents:last?.agents||{},limits:last?.limits||{},active:null,running:[],waiting:[],stale:true});
-      last=null;connection.textContent='Project not found · check the project URL';
+      last=null;rosterEl?.replaceChildren();if(rosterEl)delete rosterEl.dataset.key;connection.textContent='Project not found · check the project URL';
       document.body.classList.add('disconnected');strip.hidden=true;return;
     }
     if(!r.ok)throw Error();
@@ -114,5 +116,5 @@ async function poll(){
   status();
   setTimeout(poll,document.hidden?10000:2000);
 }
-setInterval(()=>{if(last&&failures>1)connection.textContent='Connection lost · last updated '+ago(Date.now()-lastOk);status();},1000);
+setInterval(()=>{if(last&&failures>1)connection.textContent='Connection lost · last updated '+ago(Date.now()-lastOk);if(last)roster({...show(last),stale:failures>1,skew:last.now-last.received});status();},1000);
 poll();

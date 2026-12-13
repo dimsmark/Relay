@@ -1,5 +1,5 @@
 // Crisp, keyboard-accessible controls shared by the 3D room and its flat fallback.
-import {restReason,limitLabel,limitCovers} from './studio-limits.js';
+import {restReason,restLabel,effectiveLimit,limitLabel,limitCovers} from './studio-limits.js';
 import {stageName} from './studio-running.js';
 import {agentContextHTML} from './agent-context.js';
 
@@ -64,7 +64,7 @@ export function createStudioHUD(host, {people, onPick, onStage, onQueue, onAtten
   }
   function pick(id) {
     delete info.dataset.contextSession;
-    const limit=input.limits?.[id];
+    const limit=effectiveLimit(input,id)||input.limits?.[id];
     if (limit && input.active?.agent!==id && input.agents?.[id]!==false) {
       info.replaceChildren();info.hidden=false;
       const heading=document.createElement('strong');heading.textContent=people[id].name+' · '+limitLabel(limit,Date.now()+(input.skew||0));
@@ -75,7 +75,7 @@ export function createStudioHUD(host, {people, onPick, onStage, onQueue, onAtten
       const make=(label,action)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>{info.hidden=true;action();};return b;};
       const options=[];
       // The embedded widget is view-only and passes no handler, so these appear only in Relay itself.
-      if(onLimitAction){
+      if(onLimitAction&&!limit.accountQuota){
         if(!limit.manualWakeAt){options.push(make('Wake up',()=>onLimitAction(id,'wake')));if(input.wakeRetry?.includes(id))options.push(make('Wake and retry',()=>onLimitAction(id,'wake-retry')));}
         options.push(make('Hand to another agent',()=>onLimitAction(id,'switch')));
         if(limit.resetAt&&!limit.alerted)options.push(make(limit.alert?'Cancel reset alert':'Alert me at reset',()=>onLimitAction(id,limit.alert?'alert-off':'alert')));
@@ -148,7 +148,7 @@ export function createStudioHUD(host, {people, onPick, onStage, onQueue, onAtten
     const now=Date.now()+(input.skew||0);
     const sleepers=Object.keys(people).filter(id=>restReason(input,id,now));
     const count=document.querySelector('#sleepCount');if(count)count.textContent=sleepers.length?'· '+sleepers.length+' asleep':'';
-    restText.textContent=sleepers.length?sleepers.map(id=>people[id].name+': '+(restReason(input,id,now)==='offline'?'Offline':limitLabel(input.limits[id],now))).join(' · '):'Beds are ready. Agents rest here when offline or out of provider allowance.';
+    restText.textContent=sleepers.length?sleepers.map(id=>people[id].name+': '+(restReason(input,id,now)==='offline'?'Offline':restLabel(input,id,now))).join(' · '):'Beds are ready. Agents rest here when offline or out of provider allowance.';
     for (const el of runningPanel.querySelectorAll('.studio-running-detail')) {
       const since = Number(el.dataset.since), text = el.dataset.text + (since ? ' · ' + elapsedText(now - since) : '') + el.dataset.helpers;
       if (el.textContent !== text) el.textContent = text;
@@ -165,9 +165,10 @@ export function createStudioHUD(host, {people, onPick, onStage, onQueue, onAtten
         label = ((lane ? lane.phase : input.active.phase) || input.stages?.[input.active.step]?.stage || 'Working') + ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + times;
       } else if (load > 0 && restReason(input,id,now)!=='offline') label = load > 1 ? 'Other tasks ×' + load : 'Other task';
       else if (restReason(input,id,now)==='offline') label='Offline';
-      else if (restReason(input,id,now)==='limit') label=limitLabel(input.limits[id],now);
+      else if (restReason(input,id,now)==='limit') label=restLabel(input,id,now);
       else if (attention) label = input.attention.label || 'Waiting for you';
       else if (input.active && input.discussing) label = 'Listening';
+      else if (restLabel(input,id,now)) label=restLabel(input,id,now);
       else if (input.limits?.[id]) label='Idle · '+limitLabel(input.limits[id],now);
       if (status.textContent !== label) status.textContent = label;
       actor.classList.toggle('needs-you', attention&&!sleepers.includes(id));

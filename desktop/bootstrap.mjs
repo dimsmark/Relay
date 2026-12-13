@@ -17,6 +17,13 @@ process.relayChooseFolder=()=>new Promise((resolve,reject)=>{
   pending.set(id,{resolve,reject});
   console.log('RELAY_DESKTOP_FOLDER '+JSON.stringify({id}));
 });
+// Application updates are checked, downloaded and installed by the host; the page never gets native access.
+// Present only when the installed app passed its version (a development host does not).
+if(process.env.RELAY_APP_VERSION)process.relayUpdater=(action,onProgress)=>new Promise((resolve,reject)=>{
+  const id=randomUUID();
+  pending.set(id,{resolve,reject,onProgress});
+  console.log('RELAY_DESKTOP_UPDATE '+JSON.stringify({id,action}));
+});
 
 let started = false;
 const input = createInterface({input: process.stdin, crlfDelay: Infinity});
@@ -38,6 +45,12 @@ input.on('line', line => {
   } else if(line.startsWith('RELAY_DESKTOP_FOLDER_RESULT ')){
     const result=JSON.parse(line.slice('RELAY_DESKTOP_FOLDER_RESULT '.length)),entry=pending.get(result.id);
     if(entry){pending.delete(result.id);result.error?entry.reject(Error(result.error)):entry.resolve(typeof result.folder==='string'?result.folder:null);}
+  } else if(line.startsWith('RELAY_DESKTOP_UPDATE_PROGRESS ')){
+    const result=JSON.parse(line.slice('RELAY_DESKTOP_UPDATE_PROGRESS '.length));
+    try{pending.get(result.id)?.onProgress?.(result);}catch{}
+  } else if(line.startsWith('RELAY_DESKTOP_UPDATE_RESULT ')){
+    const result=JSON.parse(line.slice('RELAY_DESKTOP_UPDATE_RESULT '.length)),entry=pending.get(result.id);
+    if(entry){pending.delete(result.id);result.error?entry.reject(Error(result.error)):entry.resolve(result.result??null);}
   } else if (line === 'shutdown') {
     // The host also enforces a deadline and kills the owned job if graceful exit stalls.
     if (process.listenerCount('SIGTERM')) process.emit('SIGTERM');

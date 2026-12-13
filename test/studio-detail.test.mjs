@@ -111,6 +111,7 @@ test('the viewer allows every module the Studio imports, including the room add-
   const source = fs.readFileSync(path.join(root, 'studio-widget.mjs'), 'utf8');
   const list = source.match(/const allowed=new Set\(\[([^\]]+)\]/)[1];
   const allowed = new Set([...list.matchAll(/'([^']+)'/g)].map(m => m[1]));
+  for (const match of source.matchAll(/allowed\.add\('\/([^']+)'\)/g)) allowed.add(match[1]);
   assert.ok(allowed.has('studio-ambient.js'), 'the shared ambient module is served');
   // Walk the import graph from the viewer's entry script; every local module must be on the list.
   const seen = new Set(), queue = ['studio-widget.js'];

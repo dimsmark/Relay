@@ -124,6 +124,22 @@ export async function checkPhonebox(url, fetchImpl = globalThis.fetch) {
   try {
     const r = await fetchImpl(url + '/api/info', {signal: AbortSignal.timeout(2000)});
     const info = r.ok ? await r.json() : null;
-    return typeof info?.version === 'string' ? {state: 'available', detail: 'PhoneBox ' + info.version.slice(0, 40) + ' answered on this PC.', at} : {state: 'missing', detail: 'Something answered, but not PhoneBox.', at};
+    if (typeof info?.version !== 'string') return {state: 'missing', detail: 'Something answered, but not PhoneBox.', at};
+    // For Settings: PhoneBox's own report of its phone link and sensor source. Fixed values only.
+    const via = ['USB', 'Wi-Fi'].includes(info.via) ? info.via : null;
+    const lhm = ['available', 'unavailable'].includes(info.sensors?.lhm) ? info.sensors.lhm : null;
+    return {state: 'available', detail: 'PhoneBox ' + info.version.slice(0, 40) + ' answered on this PC.', at,
+      version: info.version.slice(0, 40), connected: info.connected === true, via, lhm};
   } catch { return {state: 'missing', detail: 'PhoneBox did not answer on this PC.', at}; }
+}
+
+// Whether LibreHardwareMonitor's Remote Web Server answers on this PC (loopback only, on request). It serves
+// /data.json as a tree whose root has Children; anything else on that port is another program (Relay's own
+// listeners answer 403/404 there). Returns {port, state: 'lhm' | 'other' | 'none'}.
+export async function checkSensorSource(port = 8085, fetchImpl = globalThis.fetch) {
+  try {
+    const r = await fetchImpl('http://127.0.0.1:' + port + '/data.json', {signal: AbortSignal.timeout(2000)});
+    const data = r.ok ? await r.json().catch(() => null) : null;
+    return {port, state: data && Array.isArray(data.Children) ? 'lhm' : 'other'};
+  } catch { return {port, state: 'none'}; }
 }

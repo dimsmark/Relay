@@ -16,7 +16,9 @@ import { defaultCodexModel, executable, route, modes, stageAccess, projectContex
 import { agentIds, legacyModes, routes, stageAgents } from './public/routes.js';
 import { gallery, keepPreferred, dropPreferred, reviewInbox, referenceRoles, decisions as reviewDecisions } from './gallery.mjs';
 import * as mergeResolution from './merge-resolution.mjs';
-import { projectConnections, checkConnection, checkPhonebox } from './project-connections.mjs';
+import { projectConnections, checkConnection, checkPhonebox, checkSensorSource } from './project-connections.mjs';
+import { phoneboxFeed, loopbackUrl, DEFAULT_URL as PHONEBOX_URL } from './integrations/phonebox/push.mjs';
+import { widgetState, advertiseDesktop, withdrawDesktop, DEFAULT_ADVERTISE_FILE } from './studio-state.mjs';
 import { pin as pinReference, listReferences, removeReference } from './references.mjs';
 import { createSnapshots, measure, limits as snapshotLimits } from './snapshots.mjs';
 import { detectProfile } from './project-profile.mjs';
@@ -33,12 +35,15 @@ import { questionsEnabled } from './questions.mjs';
 import { createPermissions, publicRecord, supportTable, toolResult, defaultWaitMinutes } from './permissions.mjs';
 import { createQueue } from './queue.mjs';
 import { waitStatus, resumeAfterResets } from './provider-limits.mjs';
+import {createQuotaMonitor} from './provider-quotas.mjs';
+import {createAppUpdate,settleUpdate} from './app-update.mjs';
+const accountQuotas=createQuotaMonitor({enabled:process.env.RELAY_QUOTAS!=='0'});
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const desktopHost = process.env.RELAY_DESKTOP_HOST === '1';
 let choosingFolder=false;
 // Optional browser-only dependencies are absent from the desktop package.
-const browserModules={phonebox:'./integrations/phonebox/push.mjs',dots:'./dots-export.mjs',scope:'./integrations/dots/live-scope.mjs'};
+const browserModules={dots:'./dots-export.mjs',scope:'./integrations/dots/live-scope.mjs'};
 const agentLauncher=desktopHost?createAgentLauncher():null;
 const desktopState = desktopHost ? openDesktopState(process.env.RELAY_DATA_DIR) : null;
 let port = Number(process.env.RELAY_PORT || 4317);
@@ -84,8 +89,78 @@ function changedSource() {
   return files;
 }
 let store, queue, snapshots, preferredDir, referencesDir, permissions;
+// Application updates (Settings → Updates): only in the installed desktop app, whose host passes its version
+// and answers update requests. Elsewhere this stays null and the page shows no update controls.
+let appUpdate=null;
+const autoUpdateOn=()=>store.settings().autoUpdate!==false&&process.env.RELAY_UPDATE_AUTO!=='0';
 // The last PhoneBox check (Details → Connections → Check), in memory only.
 let phoneboxCheck=null;
+// PhoneBox status feed. The browser Relay's Studio viewer (studio-widget.mjs) sends it. The desktop app has no
+// viewer, so it sends its own from this process, and only while Settings → "Send status to PhoneBox" is on (off by
+// default: an idle desktop app makes no PhoneBox requests). RELAY_PHONEBOX_PUSH=0 always wins.
+// While the switch is on the desktop app also tells the browser Relay's viewer where it is (studio-state.mjs,
+// advertiseDesktop), so the Studio room and the status include this app's tasks. One sender: while that viewer
+// reports it is sending and reading this app, the feed here stays silent.
+// A test address (RELAY_PHONEBOX_URL) uses neither the real file nor the real viewer unless these name them.
+const phoneboxUrl=process.env.RELAY_PHONEBOX_URL||PHONEBOX_URL;
+const advertiseFile=process.env.RELAY_STUDIO_ADVERTISE||(process.env.RELAY_PHONEBOX_URL?null:DEFAULT_ADVERTISE_FILE);
+const studioViewerUrl=loopbackUrl(process.env.RELAY_STUDIO_VIEWER_URL||(process.env.RELAY_PHONEBOX_URL?'':'http://127.0.0.1:4318'));
+let phonebox=null, viewerFeed=null, viewerCover=null, advertised=false;
+async function viewerCovers(){
+  viewerCover=null;
+  if(!studioViewerUrl)return false;
+  try{
+    const r=await fetch(studioViewerUrl+'/health',{signal:AbortSignal.timeout(1500)});
+    const h=r.ok?await r.json():null;
+    if(h?.app!=='Relay studio widget'||h.sender!==true||h.desktop!==boot)return false;
+    const p=h.phonebox||{};
+    viewerCover={result:typeof p.result==='string'?p.result:null,sentAt:Number.isFinite(p.sentAt)?p.sentAt:null,
+      value:typeof p.value==='string'?p.value:null,sub:typeof p.sub==='string'?p.sub:null};
+    return true;
+  }catch{return false;}
+}
+function syncAdvertise(on){
+  if(!advertiseFile||!desktopHost)return;
+  if(on)advertised=advertiseDesktop(advertiseFile,{port,boot});
+  else if(advertised){withdrawDesktop(advertiseFile,boot);advertised=false;}
+}
+process.on('exit',()=>syncAdvertise(false));
+const phoneboxOn=()=>desktopHost&&process.env.RELAY_PHONEBOX_PUSH!=='0'&&store.settings().phoneboxFeed===true;
+function syncPhoneboxFeed(){
+  syncAdvertise(phoneboxOn());
+  if(!phoneboxOn()){if(phonebox){phonebox.stopped=true;clearTimeout(phonebox.timer);phonebox=null;}viewerCover=null;return;}
+  if(phonebox)return;
+  const read=async()=>{
+    const project=store.defaultProject;
+    return widgetState({now:Date.now(),blockers:runningList(),providerLimits:store.providerLimits(),settings:currentSettings(),
+      agents:{codex:!!executable('codex'),claude:!!executable('claude')},sessions:store.sessions(project.id),asking:store.openQuestions(),waiting:store.waiting(project.id)},boot);
+  };
+  let feed;
+  try{feed=phoneboxFeed({url:phoneboxUrl,read,yieldTo:viewerCovers});}
+  catch(error){console.error('PhoneBox feed: '+error.message);return;}
+  const run={feed,stopped:false,timer:null};
+  const loop=async()=>{if(run.stopped)return;try{await feed.tick();}catch{}if(!run.stopped)run.timer=setTimeout(loop,3000).unref();};
+  phonebox=run;loop();
+}
+// Settings → PhoneBox. Reading this never contacts PhoneBox; only "Check now" and the feed itself do.
+// feed.sentAt is always this app's own last delivery (the viewer reads it); while the viewer sends for this app,
+// feed.viewer holds what the viewer last reported.
+const ownFeed=()=>{const last=phonebox?.feed.last||null;return last?.result==='yielded'&&viewerCover?{...last,viewer:viewerCover}:last;};
+const phoneboxView=()=>({desktop:desktopHost,sender:desktopHost?'app':'viewer',enabled:desktopHost?phoneboxOn():null,
+  blocked:process.env.RELAY_PHONEBOX_PUSH==='0',check:phoneboxCheck,feed:desktopHost?ownFeed():viewerFeed});
+async function phoneboxCheckNow(){
+  const [check,sensor]=await Promise.all([checkPhonebox(phoneboxUrl),checkSensorSource()]);
+  phoneboxCheck={...check,sensor};
+  if(!desktopHost){
+    // The browser Relay's feed lives in the Studio viewer: ask it what it last sent.
+    try{
+      const r=await fetch('http://127.0.0.1:'+(Number(process.env.STUDIO_WIDGET_PORT)||4318)+'/health',{signal:AbortSignal.timeout(2000)});
+      const health=r.ok?await r.json():null;
+      viewerFeed=health?.app==='Relay studio widget'?{viewer:true,...(health.phonebox||{result:'not-reported'})}:{viewer:false,result:'no-viewer'};
+    }catch{viewerFeed={viewer:false,result:'no-viewer'};}
+  }
+  return phoneboxView();
+}
 const agentChecks=new Map();
 // How long a permission request waits for your answer before it is denied (15 minutes). Tests may shorten it
 // with RELAY_PERMISSION_WAIT_MS (1 second at least); it can never be made longer than the default.
@@ -93,6 +168,9 @@ const permissionWaitMs=(()=>{const n=Number(process.env.RELAY_PERMISSION_WAIT_MS
 // "Pause new starts for restart": while on, queued tasks wait and running ones finish, so Relay can
 // reach a moment with nothing running. In memory only: a restart (or Resume new starts) clears it.
 let holdStarts=false;
+// Installation owns a separate pause; ordinary Resume must never release it.
+let updateHold=false;
+const startsHeld=()=>holdStarts||updateHold;
 // Tasks at the same time (Settings, 1–4, default 2). With a daily spending limit set, Relay runs one
 // task at a time: two tasks could otherwise both pass the check and overshoot the limit together.
 const concurrencySetting=settings=>{const n=Number(settings?.concurrency);return Number.isInteger(n)&&n>=1&&n<=4?n:2;};
@@ -133,7 +211,7 @@ function turnBlocked(job,agent,model,{explicit}){
 // whose reset has arrived, only with Settings → "Restart held tasks when a limit resets" (off by
 // default). See resumeAfterResets in provider-limits.mjs.
 function limitResets(){
-  if(resumeAfterResets(store,{auto:currentSettings().autoResume===true,held:holdStarts}))dispatch();
+  if(resumeAfterResets(store,{auto:currentSettings().autoResume===true,held:startsHeld()}))dispatch();
 }
 let phone;
 const issue = (status, message) => Object.assign(new Error(message),{status});
@@ -340,6 +418,7 @@ function claudeInfo(id){
 }
 function withClaude(s){return {...s,claude:claudeInfo(s.id)};}
 async function snapshot(project,remote=false) {
+  void accountQuotas.refresh();
   // This project runs at most one task; other projects' tasks may run next to it.
   const active=queue.forProject(project.id);
   const own=!!active;
@@ -353,9 +432,9 @@ async function snapshot(project,remote=false) {
     elsewhere:elsewhere?{project:elsewhere.project,name:elsewhere.name,session:elsewhere.session}:null,
     // Every running task in other projects, how many may run at once, and the restart hold.
     running:others,slots:{limit:taskSlots(),used:queue.running.length,concurrency:concurrencySetting(currentSettings()),dailyLimit:dailyLimitSet(currentSettings())},
-    hold:holdStarts,blockers:runningList(),sides,sideSlots:sideSlots(),
+    hold:startsHeld(),appUpdate:remote?null:appUpdate?.summary()??null,blockers:runningList(),sides,sideSlots:sideSlots(),accountQuotas:accountQuotas.view(),
     // Whether a new task in this project would start right away (the claim has the final say).
-    startsNow:!own&&!holdStarts&&queue.running.filter(j=>!j.side).length<taskSlots()&&!queue.running.some(j=>!j.side&&store.foldersOverlap(j.folder,project.folder)),
+    startsNow:!own&&!startsHeld()&&queue.running.filter(j=>!j.side).length<taskSlots()&&!queue.running.some(j=>!j.side&&store.foldersOverlap(j.folder,project.folder)),
     agents:{codex:!!executable('codex'),claude:!!executable('claude')},providerLimits:store.providerLimits(),
     // Permission requests waiting for you in this project (Allow / Deny), and what each agent can ask for at
     // each access level: mode 'prompt' (Relay asks you), 'policy' (blocked without asking), 'none' (full access).
@@ -469,6 +548,14 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET' && relayImport)return send(200,store.relayImportInfo(selectedProject(decodeURIComponent(relayImport[1]))));
     if(req.method==='GET' && name==='/api/agents/setup')return send(200,{agents:agentInventory().map(row=>({...row,guide:agentGuide(row.agent)}))});
     if(req.method==='GET' && name==='/api/studio-instance') return send(200,{boot});
+    if(req.method==='GET' && name==='/api/phonebox') return send(200,phoneboxView());
+    if(req.method==='GET' && name==='/api/app-update') return send(200,appUpdate?appUpdate.view():{supported:false});
+    if(req.method==='GET' && name==='/api/phonebox-page'){
+      // The page PhoneBox imports (Settings → Pages → Import). A fixed file shipped with Relay.
+      const data=await fs.promises.readFile(path.join(root,'integrations/phonebox/relay-studio-page.json'));
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':data.length,'Content-Disposition':'attachment; filename="relay-studio-page.json"'});
+      res.end(data);return;
+    }
     if(req.method==='GET' && name==='/api/state') return send(200,await snapshot(url.searchParams.has('project')?selectedProject(url.searchParams.get('project')):store.defaultProject,remote));
     // A local preview only: no external recipient, credentials, subscription or background push.
     // With no project given it uses the default project, like /api/state; an unknown project is a 404.
@@ -656,6 +743,33 @@ const server=http.createServer(async(req,res)=>{
     }
     const data=await body(req);
     if(name==='/api/phone-access')return send(200,await phone.change(data));
+    if(name==='/api/phonebox'){
+      if(data.action==='check')return send(200,await phoneboxCheckNow());
+      if(typeof data.enabled!=='boolean')throw issue(400,'Choose on or off.');
+      if(!desktopHost)throw issue(400,'In the browser version the Studio viewer sends the PhoneBox status; there is nothing to switch here.');
+      store.saveSettings({...store.settings(),phoneboxFeed:data.enabled});
+      syncPhoneboxFeed();
+      return send(200,phoneboxView());
+    }
+    if(name==='/api/app-update'){
+      if(!appUpdate)throw issue(404,'Updates are available in the installed Relay Desktop app.');
+      if(data.action==='auto'){
+        if(typeof data.enabled!=='boolean')throw issue(400,'Choose on or off.');
+        store.saveSettings({...store.settings(),autoUpdate:data.enabled});
+        return send(200,appUpdate.view());
+      }
+      if(data.action==='check'){
+        await appUpdate.check();
+        // Fetch what was found in the background; the panel shows its progress.
+        if(appUpdate.view().phase==='available'&&!appUpdate.view().error)appUpdate.download().catch(()=>{});
+        return send(200,appUpdate.view());
+      }
+      if(data.action==='download'){appUpdate.download().catch(()=>{});return send(200,appUpdate.view());}
+      if(data.action==='install'){try{return send(200,appUpdate.install(data.when));}catch(error){throw issue(409,error.message);}}
+      if(data.action==='cancel')return send(200,appUpdate.cancel());
+      if(data.action==='flushed')return send(200,await appUpdate.flushed(data.ok===true,data.message));
+      throw issue(400,'Unknown update action.');
+    }
     if(name==='/api/agents/action'){
       if(!desktopHost)throw issue(404,'Desktop only.');
       if(data.cancel)return send(200,await agentLauncher.cancel(data.cancel));
@@ -825,8 +939,8 @@ const server=http.createServer(async(req,res)=>{
       const project=selectedProject(data.project);
       if(data.action==='add')return send(201,{id:store.addConnection(project.id,data)});
       if(data.action==='check'&&data.id==='phonebox'){
-        if(desktopHost)throw issue(404,'PhoneBox is not included in Relay Desktop.');
-        const {DEFAULT_URL:phoneboxUrl}=await import(browserModules.phonebox);
+        if(desktopHost)throw issue(404,'In Relay Desktop, use Settings → PhoneBox status widget.');
+        // PhoneBox's address: phoneboxUrl above.
         phoneboxCheck=await checkPhonebox(phoneboxUrl);return send(200,phoneboxCheck);
       }
       if(!Number.isSafeInteger(data.id))throw issue(400,'Choose a connection.');
@@ -938,8 +1052,8 @@ const server=http.createServer(async(req,res)=>{
     if(name==='/api/hold'){
       // Pause or resume new starts (for a restart). Running tasks are never interrupted.
       holdStarts=data.hold===true;
-      if(!holdStarts){try{limitResets();}catch(error){console.error('Limit resets:',error.message);}dispatch();}
-      return send(200,{ok:true,hold:holdStarts,running:runningList().length});
+      if(!startsHeld()){try{limitResets();}catch(error){console.error('Limit resets:',error.message);}dispatch();}
+      return send(200,{ok:true,hold:startsHeld(),running:runningList().length});
     }
     if(name==='/api/restart'){
       const blocking=runningList();
@@ -1176,10 +1290,19 @@ server.listen(port,'127.0.0.1',()=>{
   referencesDir=path.join(dataDir,'references');
   setInterval(()=>{try{resetAlerts();}catch(error){console.error('Reset alerts:',error.message);}try{limitResets();}catch(error){console.error('Limit resets:',error.message);}},30000).unref();resetAlerts();
   snapshots.recover().then(()=>snapshots.clean()).catch(error=>console.error('Restore points:',error.message));
-  queue=createQueue(store,executeJob,afterTask,{limit:taskSlots,held:()=>holdStarts,sideLimit:sideSlots});dispatch();
+  queue=createQueue(store,executeJob,afterTask,{limit:taskSlots,held:startsHeld,sideLimit:sideSlots});dispatch();
   // A reset that arrived while Relay was closed (only with automatic restart turned on).
   try{limitResets();}catch(error){console.error('Limit resets:',error.message);}
   console.log('Relay studio is running at '+base);
+  syncPhoneboxFeed();
+  if(desktopHost&&process.relayUpdater&&process.env.RELAY_APP_VERSION){
+    const version=process.env.RELAY_APP_VERSION;
+    try{settleUpdate(dataDir,version);}catch(error){console.error('Update record:',error.message);}
+    appUpdate=createAppUpdate({host:process.relayUpdater,version,dataDir,auto:autoUpdateOn,
+      busy:()=>({running:queue.running.length,queued:store.queuedCount()}),
+      hold:{set:value=>{updateHold=value;if(!startsHeld()){try{limitResets();}catch{}dispatch();}}}});
+    appUpdate.start();
+  }
   if(!desktopHost && (port===4317 || process.env.STUDIO_WIDGET_PORT)){
     const widget=spawn(process.execPath,[path.join(root,'studio-widget.mjs')],{
       cwd:root,detached:true,windowsHide:true,stdio:'ignore',env:{...process.env,RELAY_WIDGET_BOOT:boot}
@@ -1193,7 +1316,7 @@ server.listen(port,'127.0.0.1',()=>{
   if(desktopHost)process.emit('relay:ready',{port,url:base,boot});
   else if(process.argv.includes('--open'))openBrowser();
 });
-function shutdown(){queue?.close();phone?.close();server.close();server.closeIdleConnections();if(!queue?.running.length)process.exit(0);setTimeout(()=>process.exit(0),2500).unref();}
+function shutdown(){appUpdate?.stop();syncAdvertise(false);queue?.close();phone?.close();server.close();server.closeIdleConnections();if(!queue?.running.length)process.exit(0);setTimeout(()=>process.exit(0),2500).unref();}
 // Restart in place: Start Relay.cmd relaunches when Relay exits with code 75. Started any other way,
 // Relay opens a replacement in a new window. The page notices the new instance and reloads.
 function restart(){

@@ -1,6 +1,9 @@
+import {quotaHTML} from './agent-quotas.js';
 import './desktop-state.js';
 import {createNameManager} from './manage-names.js';
 import {createPhoneSettings} from './phone-access.js';
+import {createPhoneboxSettings} from './phonebox-settings.js';
+import {createAppUpdateSettings} from './app-update.js';
 import {createDesktopProjects} from './desktop-projects.js';
 import {createDesktopSetup} from './desktop-setup.js';
 import {projectRunning, projectSelection} from './studio-project.js';
@@ -11,7 +14,7 @@ import { createViewer, createPathLinks, createAttachments, sizeLabel, extLabel }
 import { createChanges } from './changes.js';
 import { createSearch } from './search.js';
 import { createPrompts } from './prompts.js';
-import { sleeping, otherModelLimited, limitLabel } from './studio-limits.js';
+import { sleeping, effectiveLimit, quotaUncertain, otherModelLimited, limitLabel } from './studio-limits.js';
 import { createGallery } from './gallery.js';
 import { featured, agentLoad, stagesFor } from './studio-running.js';
 import { handoffs, chooseLayout, placement, viewChoices, densityChoices, bubbleSide } from './conversation.js';
@@ -553,15 +556,17 @@ function roster(){
     // Build together: an agent with a running lane is working, with its own phase.
     const lane=state?.active?.lanes?.find(l=>l.agent===key&&l.state==='running');
     const p=people[key],on=state?.active?.lanes?.length?!!lane:state?.active?.agent===key,available=state?.agents[key];
-    const lim=state?.providerLimits?.[key],model=state?.settings?.[key+'Model'];
+    const model=state?.settings?.[key+'Model'];
+    const availability={limits:state?.providerLimits,accountQuotas:state?.accountQuotas,models:{[key]:model}};
+    const lim=effectiveLimit(availability,key,Date.now()+skew)||state?.providerLimits?.[key];
     // The team strip describes this project, like the room above it.
     const side=(state?.sides||[]).filter(r=>r.agent===key).length;
     const away=projectRunning(state).filter(r=>r.agent===key&&r.task!==state?.active?.id&&!r.side).length;
-    const status=on?((lane?lane.phase:state.active.phase)||'Working')+(side?' · +side question':''):available===false?'Offline':side?'Answering a side question':away?(away>1?'Other tasks ×'+away:'Other task'):sleeping(lim,Date.now()+skew,model)?'Asleep':available?(lim?.manualWakeAt?'Available · unconfirmed':otherModelLimited(lim,Date.now()+skew,model)?'Idle · '+lim.model+' limited':'Idle'):'Offline';
+    const status=on?((lane?lane.phase:state.active.phase)||'Working')+(side?' · +side question':''):available===false?'Offline':side?'Answering a side question':away?(away>1?'Other tasks ×'+away:'Other task'):sleeping(lim,Date.now()+skew,model)?'Asleep':quotaUncertain(availability,key,Date.now()+skew)?'Limits stale \u00b7 availability unknown':available?(lim?.manualWakeAt?'Available · unconfirmed':otherModelLimited(lim,Date.now()+skew,model)?'Idle · '+lim.model+' limited':'Idle'):'Offline';
     const used=totals(latestRows.filter(r=>r.agent===key&&r.day===dateKey(new Date())));
-    const allowance=sleeping(lim,Date.now()+skew,model)?limitLabel(lim,Date.now()+skew):'Limit remaining unavailable';
-    const usage=(used.runs&&!used.metered?'Usage unreported':compact(tokenSum(used))+' tokens today')+' · '+allowance;
-    return '<button class="party'+(on?' on':'')+'" data-select="'+key+'" title="Ask '+p.name+'" style="--agent:'+p.color+'"><span class="portrait"><canvas></canvas></span><span class="who"><strong>'+p.name+'</strong><small>'+esc(p.role)+'</small><small class="agent-usage" title="This project&#39;s recorded usage. Provider subscription allowance is not reported.">'+esc(usage)+'</small></span><span class="state '+(on||side||away?'busy':available?'':'off')+'">'+esc(status)+'</span></button>';
+    const allowance=sleeping(lim,Date.now()+skew,model)?limitLabel(lim,Date.now()+skew):'';
+    const usage=(used.runs&&!used.metered?'Usage unreported':compact(tokenSum(used))+' tokens today')+(allowance?' · '+allowance:'');
+    return '<button class="party'+(on?' on':'')+'" data-select="'+key+'" title="Ask '+p.name+'" style="--agent:'+p.color+'"><span class="portrait"><canvas></canvas></span><span class="who"><strong>'+p.name+'</strong><small>'+esc(p.role)+'</small></span><span class="state '+(on||side||away?'busy':available?'':'off')+'" title="'+esc(status)+'">'+esc(status)+'</span><span class="agent-metrics"><small class="agent-usage" title="This project&#39;s recorded tokens today. Account quotas are shown separately.">'+esc(usage)+'</small>'+quotaHTML(state?.accountQuotas?.[key],Date.now()+skew)+'</span></button>';
   }).join('')+((buttons)=>buttons?'<div class="wake-controls">'+buttons+'</div>':'')(ids.map(a=>wakeButtons(a)).join(''));
   if($('#roster').dataset.html===html)return;
   $('#roster').dataset.html=html;$('#roster').innerHTML=html;
@@ -1028,11 +1033,23 @@ function pairHTML(chain,running){
     (!running&&!w.discarded?'<p class="muted small">This is a legacy task. Start a new Build together task to work in your folder; these copies are not applied automatically.</p>':'')+
     (keep?'<details class="discardcopies"><summary>Discard saved work…</summary><p class="muted small">Deleting these copies removes their saved implementations. Your project folder is not changed.</p><button type="button" class="linkbtn" data-pair-discard="'+w.root+'">Delete the separate copies</button></details>':'')+'</details>';
 }
+function todoViewKey(part='list'){return 'relay.todos.'+JSON.stringify([projectId,id,part]);}
 function todosHTML(running,chain){
-  const active=sessionTodos.filter(item=>item.status==='in_progress'&&chain.ids.has(item.task));
+  const sorted=sessionTodos.slice().reverse().sort((a,b)=>b.updated-a.updated);
+  const visible=sorted.filter(item=>!item.archived),archived=sorted.filter(item=>item.archived);
+  const active=visible.filter(item=>item.status==='in_progress'&&chain?.ids.has(item.task));
   const current=active.map(item=>{const working=running&&(state.active.lanes?.length?state.active.lanes.some(l=>l.agent===item.agent&&l.state==='running'):state.active.agent===item.agent);return '<p class="todo-current">'+dot(item.agent)+'<b>'+esc(agentName(item.agent))+(working?' · Working on':' · Last reported')+'</b><br>'+esc(item.text)+'</p>';}).join('');
-  return '<section class="session-todos"><h3>Session to-do list</h3>'+current+
-    (sessionTodos.length?'<ul>'+sessionTodos.map(item=>'<li class="todo-'+item.status+'"><label><input type="checkbox" data-todo-agent="'+esc(item.agent)+'" data-todo-id="'+esc(item.id)+'" '+(item.status==='done'?'checked ':'')+'><span>'+esc(item.text)+'<small>'+esc(agentName(item.agent))+' \u00b7 '+esc({pending:'To do',in_progress:'In progress',done:'Done',blocked:'Blocked'}[item.status])+'</small></span></label></li>').join('')+'</ul>':'<p class="muted small">Agents will add items here during multi-step work.</p>')+'</section>';
+  const rows=items=>'<ul>'+items.map(item=>{
+    const attrs=' data-todo-agent="'+esc(item.agent)+'" data-todo-id="'+esc(item.id)+'"';
+    const copy='<button type="button" class="todo-insert" data-todo-insert'+attrs+' title="Add to prompt"><span>'+esc(item.text)+'</span><small>'+esc(agentName(item.agent))+' · '+esc({pending:'To do',in_progress:'In progress',done:'Done',blocked:'Blocked'}[item.status])+'</small></button>';
+    return '<li class="todo-'+item.status+'">'+(item.archived?'<div class="todo-copy">'+copy+'</div>':'<div class="todo-copy"><input type="checkbox"'+attrs+' aria-label="'+esc('Mark '+item.text+(item.status==='done'?' as to do':' as done'))+'" '+(item.status==='done'?'checked ':'')+'>'+copy+'</div>')+
+      (item.archived||item.status==='done'?'<button type="button" class="linkbtn" data-todo-action="'+(item.archived?'restore':'archive')+'"'+attrs+' aria-label="'+esc((item.archived?'Restore ':'Archive ')+item.text)+'">'+(item.archived?'Restore':'Archive')+'</button>':'')+'</li>';
+  }).join('')+'</ul>';
+  const done=visible.filter(item=>item.status==='done').length;
+  return '<details class="session-todos" data-todo-view="list" data-todo-view-key="'+esc(todoViewKey())+'"'+(store.get(todoViewKey())==='closed'?'':' open')+'><summary>Session to-do list <span class="muted small">'+(visible.length-done)+' open · '+done+' done'+(archived.length?' · '+archived.length+' archived':'')+'</span></summary>'+current+
+    '<div class="todo-toolbar"><span class="muted small">Newest first · Click text to add to prompt</span>'+(done?'<button type="button" class="linkbtn" data-todo-action="archive_done">Archive done ('+done+')</button>':'')+'</div>'+
+    (visible.length?rows(visible):'<p class="muted small">'+(archived.length?'All items are archived.':'Agents will add items here during multi-step work.')+'</p>')+
+    (archived.length?'<details class="todo-archive" data-todo-view="archive" data-todo-view-key="'+esc(todoViewKey('archive'))+'"'+(store.get(todoViewKey('archive'))==='open'?' open':'')+'><summary>Archived ('+archived.length+')</summary>'+rows(archived)+'</details>':'')+'</details>';
 }
 
 function taskCard(){
@@ -1040,8 +1057,8 @@ function taskCard(){
   // The page shows a one-line task bar (#taskcard); everything else about the task is in #taskdetails,
   // which opens over the conversation (see openSheet), so it never takes height from the messages.
   const card=$('#taskcard'),details=$('#taskdetails'),list=chains(),chain=list.find(c=>state?.active&&c.ids.has(state.active.id))||list.at(-1);
-  if(id&&!chain&&(state?.sides||[]).some(s=>s.session===id)){card.hidden=false;card.innerHTML='<span class="pill running">Side question running</span><button class="button" data-open-details>Details</button>';if(!details.querySelector('#sideActivity'))details.innerHTML='<h3>Side-question activity</h3>';sideActivity();return;}
-  if(!id||!chain){card.hidden=!agentContext();card.innerHTML=agentContext()?'<span>Codex context saved</span><button type="button" class="button" data-open-details>Details</button>':'';card.dataset.key='';details.innerHTML=agentContextHTML(agentContext());if(!agentContext()&&sheetView()==='details')closeSheet({restore:false});return;}
+  if(id&&!chain&&(state?.sides||[]).some(s=>s.session===id)){card.hidden=false;card.innerHTML='<span class="pill running">Side question running</span><button class="button" data-open-details>Details</button>';rememberSideLogs();details.innerHTML='<h3>Side-question activity</h3>'+todosHTML(false,null);sideActivity();return;}
+  if(!id||!chain){card.hidden=!agentContext();card.innerHTML=agentContext()?'<span>Codex context saved</span><button type="button" class="button" data-open-details>Details</button>':'';card.dataset.key='';details.innerHTML=agentContextHTML(agentContext())||'<p class="muted small">Task activity and session to-dos will appear here.</p>';if(!agentContext()&&sheetView()==='details')closeSheet({restore:false});return;}
   const stages=stageStatus(chain),t=chain.latest;
   const running=state?.active&&chain.ids.has(state.active.id);
   const queued=t.state==='queued';
@@ -1117,7 +1134,7 @@ function taskCard(){
   const verify=['done','blocked'].includes(t.state)&&chain.mode!=='explore'&&routes[chain.mode].stages.some(s=>s.deliverable==='result')?'<div class="verify"><span class="evlabel">'+(chain.mode==='pair'?'Relay Check · this attempt':'Verification')+'</span>'+verdictHTML(chain)+verificationHTML(ev,chain.mode==='pair'?'Earlier evidence remains in saved stage outputs.':'The result is agent-reported.')+'</div>':'';
   rememberSideLogs();
   details.innerHTML='<div class="tchead"><span class="pill '+tone+'">'+esc(tone==='choose'?'Choose a direction':label)+'</span><strong>'+esc(routes[chain.mode]?.label||chain.mode)+'</strong><span class="muted">'+esc(accessLabels[chain.access]||'')+'</span>'+taskModelsHTML(chain)+meta+'</div>'+
-    '<p class="goal full">'+esc(chain.text)+'</p>'+permissionsHTML()+healthHTML(health,healthOpen)+todosHTML(running,chain)+(line?'<p class="tsummary">'+esc(line)+'</p>':'')+(t.note&&t.state!=='paused'?'<p class="limitnote">'+esc(t.note)+'</p>':'')+'<ol class="strip">'+strip+'</ol>'+(running?'<div class="activityslot" data-activity="task"></div>':'')+briefHTML(chain)+decisionHTML(chain)+(actions?'<div class="tcactions">'+actions+'</div>':'')+verify+pairHTML(chain,running)+changesRow(chain,running);
+    '<p class="goal full">'+esc(chain.text)+'</p>'+permissionsHTML()+healthHTML(health,healthOpen)+(line?'<p class="tsummary">'+esc(line)+'</p>':'')+(t.note&&t.state!=='paused'?'<p class="limitnote">'+esc(t.note)+'</p>':'')+'<ol class="strip">'+strip+'</ol>'+(running?'<div class="activityslot" data-activity="task"></div>':'')+'<section id="sideActivity"></section>'+todosHTML(running,chain)+briefHTML(chain)+decisionHTML(chain)+(actions?'<div class="tcactions">'+actions+'</div>':'')+verify+pairHTML(chain,running)+changesRow(chain,running);
   details.insertAdjacentHTML('beforeend',agentContextHTML(agentContext()));
   if(wasOpen)details.querySelector('[data-decision-rec]')?.setAttribute('open','');
   if(briefOpen)details.querySelector('[data-brief-rec]')?.setAttribute('open','');
@@ -1233,8 +1250,17 @@ $('#taskdetails').addEventListener('click',taskAction);
 // resizing anything, so the transcripts keep their size and scroll position. Closing it returns focus.
 const sheet=$('#sheet');
 let sheetOpener=null;
+let detailsPinned=store.get('relay.details.pinned')==='1';
 function sheetView(){return sheet.hidden?null:sheet.dataset.view;}
 function syncSheetButtons(){
+  const docked=detailsPinned&&!sheet.hidden;
+  if(docked&&!$('#studio').classList.contains('details-pinned'))openSide(false);
+  $('#studio').classList.toggle('details-pinned',docked);
+  sheet.setAttribute('role',docked&&sheetView()==='details'?'region':'dialog');
+  $('#sheetPin').hidden=sheetView()==='questions';
+  $('#sheetPin').setAttribute('aria-pressed',String(detailsPinned));
+  $('#sheetPin').textContent=detailsPinned?'Unpin':'Pin';
+  $('#sheetPin').title=detailsPinned?'Unpin task details':'Keep task details open';
   for(const b of all('#taskcard .tbdetails'))b.setAttribute('aria-expanded',String(sheetView()==='details'));
 }
 function openSheet(view,{opener=document.activeElement,focus=true,health=false,activity=false}={}){
@@ -1252,8 +1278,13 @@ function openSheet(view,{opener=document.activeElement,focus=true,health=false,a
     (field||$('#sheetClose')).focus({preventScroll:true});
   }
 }
-function closeSheet({restore=true}={}){
+function closeSheet({restore=true,force=false}={}){
   if(sheet.hidden)return;
+  if(detailsPinned&&!force){
+    if(sheetView()==='questions')openSheet('details',{focus:false});
+    return;
+  }
+  if(force){detailsPinned=false;store.set('relay.details.pinned',null);}
   if(sheet.dataset.view==='questions')flushQuestionDraft();
   sheet.hidden=true;syncSheetButtons();
   if(restore){
@@ -1262,7 +1293,10 @@ function closeSheet({restore=true}={}){
   }
   sheetOpener=null;
 }
-$('#sheetClose').onclick=()=>closeSheet();
+$('#sheetPin').onclick=()=>{
+  detailsPinned=!detailsPinned;store.set('relay.details.pinned',detailsPinned?'1':null);syncSheetButtons();
+};
+$('#sheetClose').onclick=()=>closeSheet({force:sheetView()!=='questions'});
 sheet.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();closeSheet();}});
 
 /* ---------- Questions from agents (the question wizard) ---------- */
@@ -1702,7 +1736,7 @@ function rememberSideLogs(){
 }
 function sideActivity(){
   let box=$('#sideActivity');
-  if(!box){box=document.createElement('section');box.id='sideActivity';$('#taskdetails').append(box);}
+  if(!box){box=document.createElement('section');box.id='sideActivity';const todos=$('#taskdetails .session-todos');if(todos)todos.before(box);else $('#taskdetails').append(box);}
   const sides=(state?.sides||[]).filter(s=>s.session===id);
   const key=JSON.stringify(sides);if(box.dataset.key===key)return;box.dataset.key=key;
   rememberSideLogs();
@@ -1722,8 +1756,26 @@ function reveal(messageId){
   entry.el.scrollIntoView({block:'start',behavior:reduced.matches?'auto':'smooth'});
   entry.el.classList.remove('flash');void entry.el.offsetWidth;entry.el.classList.add('flash');
 }
+$('#taskdetails').addEventListener('toggle',event=>{
+  const el=event.target;if(el.matches?.('[data-todo-view]'))store.set(el.dataset.todoViewKey,el.open?'open':'closed');
+},true);
+$('#taskdetails').addEventListener('click',async event=>{
+  const insert=event.target.closest('[data-todo-insert]');
+  if(insert){
+    const item=sessionTodos.find(t=>t.agent===insert.dataset.todoAgent&&t.id===insert.dataset.todoId);if(!item)return;
+    const prompt=$('#prompt'),text=(prompt.value.trim()?prompt.value.replace(/\s+$/,'')+'\n\n':'')+item.text;
+    if(text.length>prompt.maxLength){alertMsg('The prompt is full. Shorten it before adding this to-do.');return;}
+    prompt.value=text;prompt.dispatchEvent(new Event('input',{bubbles:true}));
+    closeSheet({restore:false});prompt.focus();prompt.setSelectionRange(text.length,text.length);return;
+  }
+  const button=event.target.closest('[data-todo-action]');if(!button)return;
+  button.disabled=true;
+  try{await api('todos',{session:id,action:button.dataset.todoAction,agent:button.dataset.todoAgent,id:button.dataset.todoId});await refresh();}
+  catch(error){alertMsg(error.message);}
+  finally{button.disabled=false;}
+});
 $('#taskdetails').addEventListener('change',async event=>{
-  const input=event.target.closest('[data-todo-id]');if(!input)return;
+  const input=event.target.closest('input[data-todo-id]');if(!input)return;
   input.disabled=true;
   try{await api('todos',{session:id,agent:input.dataset.todoAgent,id:input.dataset.todoId,status:input.checked?'done':'pending'});await refresh();}
   catch(error){input.checked=!input.checked;alertMsg(error.message);}
@@ -2272,7 +2324,7 @@ function sceneState(){
   let active=own;
   const pickRow=featured(running,{pick:studioPick});
   if(studioPick!=null&&pickRow?.id!==studioPick)studioPick=null;// the picked task finished
-  const shared={projectId:state.project.id,agents:state.agents,limits:state.providerLimits||{},models:{codex:state.settings?.codexModel||'',claude:state.settings?.claudeModel||''},waiting:state.waiting||[],skew,
+  const shared={projectId:state.project.id,agents:state.agents,accountQuotas:state.accountQuotas,limits:state.providerLimits||{},models:{codex:state.settings?.codexModel||'',claude:state.settings?.claudeModel||''},waiting:state.waiting||[],skew,
     running,busy:agentLoad(running),wakeRetry:ids.filter(a=>wakeTask(a)),agentContext:agentContext()};
   const other=studioPick!=null&&studioPick!==own?.id?pickRow:null;
   const fallback=!own&&!other?running.find(r=>r.id===state.active?.id)||null:null;
@@ -2297,7 +2349,7 @@ function sceneState(){
 }
 function render(){
   if(!state)return;
-  projectMenu();sceneState();roster();updateComposer();renderQueue();history();thread();permissionCards();taskCard();activityLog();questionCard();deliverables();decisions();notebook();profilePanel();galleryPanel();if(sideTab==='gallery')galleryReview.load(false);if(sideTab==='decisions')workspaceTools.load(false);applyStudio();crumb();attention();updateBar();
+  projectMenu();sceneState();roster();updateComposer();renderQueue();history();thread();permissionCards();taskCard();activityLog();questionCard();deliverables();decisions();notebook();profilePanel();galleryPanel();if(sideTab==='gallery')galleryReview.load(false);if(sideTab==='decisions')workspaceTools.load(false);applyStudio();crumb();attention();updateBar();appUpdateSettings.sync(state.appUpdate);
   checkPaths();
   const n=Object.values(state.agents).filter(Boolean).length;
   $('#online').innerHTML='<b class="signal'+(n<ids.length?' partial':'')+'"></b>'+n+' of '+ids.length+' agents';
@@ -2596,6 +2648,8 @@ $('#alertTest').onclick=async()=>{
 };
 const desktopSetup=createDesktopSetup({api,project:()=>projectId,rediscover:loadAgentSetup});
 const phoneSettings=createPhoneSettings({api});
+const phoneboxSettings=createPhoneboxSettings({api});
+const appUpdateSettings=createAppUpdateSettings({api,openSettings:()=>{if(!$('#settings').open)settings();}});
 let agentSetupGeneration=0;
 function renderAgentGuide(el,guide){
   let details=el.querySelector('.agent-guide');
@@ -2675,7 +2729,7 @@ function settings(){
   $('#notify').parentElement.title=$('#notify').disabled?'Notifications are blocked or unsupported in this browser.':'';
   $('#rates').innerHTML=['codex','claude'].map(k=>'<h3>'+people[k].name+'</h3><div class="rategrid">'+rateKeys.map((key,i)=>'<label>'+['Input','Cache read','Cache write','Output'][i]+'<input type="number" min="0" max="100000" step="any" id="rate-'+k+'-'+key+'" placeholder="Unset" value="'+esc(state.settings.rates[k]?.[key]??'')+'"></label>').join('')+'</div>').join('');
   $('#settings').showModal();
-  if(!onPhone){loadAgentSetup();phoneSettings.refresh(true);}
+  if(!onPhone){loadAgentSetup();phoneSettings.refresh(true);phoneboxSettings.refresh();appUpdateSettings.refresh();}
 }
 for(const b of all('.settingsBtn'))b.onclick=settings;
 $('#close').onclick=()=>$('#settings').close();
@@ -2768,6 +2822,7 @@ createPrompts({button:$('#promptsBtn'),menu:$('#promptsMenu'),api,list:()=>state
 }
 updateComposer();
 await refresh();
+if(detailsPinned)openSheet('details',{focus:false});
 navigate(['analytics','sessions','search'].includes(location.hash.slice(1))?location.hash.slice(1):'studio');
 let hiddenTicks=0;
 setInterval(()=>{if(!document.hidden){refresh();return;}if((notifyOn()||store.get('relay.chime')==='1')&&++hiddenTicks%4===0)refresh();},1500);

@@ -36,6 +36,7 @@
   </header>
   <div id="alert" hidden role="alert"></div>
   <div id="toast" class="toast" hidden role="status"></div>
+  <div id="appUpdateBar" class="updatebar" hidden role="status"><span id="appUpdateBarText"></span><button type="button" id="appUpdateView" class="button primary">View update</button><button type="button" id="appUpdateLater" class="linkbtn">Later</button></div>
   <div id="updatebar" class="updatebar" hidden role="status"><span id="updateText">Relay was updated. Restart to load the changes.</span><button type="button" id="restartBtn" class="button primary">Restart Relay</button><button type="button" id="holdBtn" class="button" hidden>Pause new starts</button><button type="button" id="updateLater" class="linkbtn">Later</button></div>
   <div id="newsbar" class="newsbar" hidden role="status"><div id="newsText"></div><button type="button" id="newsClose" class="linkbtn">Got it</button></div>
 
@@ -105,7 +106,7 @@
     </div>
 
     <div id="sheet" class="sheet" hidden role="dialog" aria-labelledby="sheetTitle">
-      <div class="sheethead"><strong id="sheetTitle">Task details</strong><button type="button" id="sheetClose" class="iconbtn" aria-label="Close">✕</button></div>
+      <div class="sheethead"><strong id="sheetTitle">Task details</strong><button type="button" id="sheetPin" class="button" aria-pressed="false" title="Keep task details open">Pin</button><button type="button" id="sheetClose" class="iconbtn" aria-label="Close">✕</button></div>
       <div class="sheetbody" id="sheetBody">
         <div id="taskdetails" class="taskcard taskdetails"></div>
         <div id="questioncard" class="taskcard questioncard" data-tone="asking" hidden aria-live="polite"></div>
@@ -264,10 +265,27 @@
 <label class="field">Tasks at the same time<select id="concurrency"><option value="1">1: one task at a time</option><option value="2">2 (default)</option><option value="3">3</option><option value="4">4</option></select><small>Tasks in different projects can run side by side. A project never runs two tasks at once, and projects that share a folder take turns. Tasks running together share your Claude and Codex usage limits. While a daily spending limit is set, Relay runs one task at a time.</small></label>
 <label class="check"><input type="checkbox" id="notify">Notify me when a task finishes or needs attention while Relay is in the background</label>
 <label class="check"><input type="checkbox" id="chime">Play a sound when a task finishes or needs attention <span data-browser-only>(also works on the phone page while it’s open)</span></label>
-<details id="phoneboxHelp"><summary>PhoneBox setup and troubleshooting</summary>
-<p>PhoneBox is the separate status widget integration. Phone access above opens your full Relay conversations; Phone alerts below sends notifications.</p>
-<ol><li>Start the PhoneBox agent on this PC and pair your phone in PhoneBox.</li><li>In PhoneBox, open Settings &rarr; Pages &rarr; Import and select <code>integrations/phonebox/relay-studio-page.json</code> from the Relay source folder.</li><li>Keep browser Relay and its Studio widget running. The widget sends status to the PhoneBox agent at <code>http://127.0.0.1:8765</code>.</li><li>If the widget stays offline, check that PhoneBox is running, then use Relay&#39;s Details &rarr; Connections &rarr; PhoneBox &rarr; Check in the browser version.</li></ol>
-<p><b>The standalone desktop app does not currently ship the PhoneBox feed.</b> Use the browser version for PhoneBox, or Settings &rarr; Phone access in this app for conversations on your phone. Importing the page alone does not start the feed.</p></details>
+<details id="appUpdate" hidden><summary>Updates</summary>
+<p class="muted">Relay Desktop downloads new versions from its public releases page on GitHub and installs only those signed with Relay&#39;s update key. Before installing, it saves your drafts and makes a copy of your conversations. Installing closes Relay briefly and reopens it.</p>
+<p class="inlinefield"><b id="appUpdateVersion"></b></p>
+<p id="appUpdateStatus" class="appupdatestatus" role="status" aria-live="polite"></p>
+<progress id="appUpdateProgress" hidden></progress>
+<p id="appUpdateError" class="appupdateerror" role="alert" hidden></p>
+<details id="appUpdateNotes" hidden><summary>What&#39;s new</summary><p id="appUpdateNotesText" class="appupdatenotes"></p></details>
+<p class="inlinefield"><button type="button" id="appUpdateNow" class="button primary" hidden>Restart and update</button><button type="button" id="appUpdateIdle" class="button" hidden>Update when agents finish</button><button type="button" id="appUpdateDownload" class="button" hidden>Download</button><button type="button" id="appUpdateCancel" class="button" hidden>Cancel update</button><button type="button" id="appUpdateCheck" class="button" hidden>Check now</button></p>
+<p id="appUpdateLast" class="muted small" hidden></p>
+<label class="check"><input type="checkbox" id="appUpdateAuto">Check for updates automatically (shortly after Relay opens, then every six hours) and download them in the background. Nothing installs until you choose.</label>
+</details>
+<details id="phoneboxHelp"><summary>PhoneBox status widget</summary>
+<p class="muted">PhoneBox shows a small Relay status (which agent is working, on which stage, and how many tasks run or wait) on your phone. Relay posts it to the PhoneBox agent on this PC only; it contains no project names, requests or file names. This is separate from Phone access above and Phone alerts below.</p>
+<label class="check" data-phonebox-toggle hidden><input type="checkbox" id="phoneboxFeed">Send status to PhoneBox. Off by default. Applies immediately and stays on after a restart. While on, the Studio room of the browser version of Relay on this PC also shows this app&#39;s projects and running tasks.</label>
+<p data-phonebox-sender class="muted small"></p>
+<dl id="phoneboxDiag" class="phoneboxdiag" aria-live="polite"></dl>
+<p class="inlinefield"><button type="button" id="phoneboxCheck" class="button">Check now</button><span id="phoneboxResult" class="muted small" role="status"></span></p>
+<p><b>Setup</b></p>
+<ol><li>Start the PhoneBox agent on this PC and pair your phone in PhoneBox.</li><li>In PhoneBox, open Settings &rarr; Pages &rarr; Import and select the Relay page file: <a href="/api/phonebox-page" download="relay-studio-page.json">save relay-studio-page.json</a>.</li><li data-phonebox-step></li><li>Press Check now. PhoneBox should answer, and the last status should read Sent.</li></ol>
+<p><b>Hardware sensors in PhoneBox (CPU temperature, power)</b></p>
+<p class="muted">These come from LibreHardwareMonitor, a separate program; Relay is not involved. Install and start LibreHardwareMonitor, turn on Options &rarr; Remote Web Server &rarr; Run, and keep its port at <b>8085</b>. Enter the same port in PhoneBox&#39;s sensor settings. Do not use <b>4317</b>, <b>4318</b> or <b>4319</b>: Relay uses those ports (4318 is the Studio viewer and the default Phone access port), so PhoneBox finds Relay there instead of sensor readings and reports the source as unavailable.</p></details>
 <details><summary>Phone alerts</summary><p class="muted">Get a push alert on your phone when a task finishes, fails or needs you, even when Relay isn’t open there. Install the free <b>ntfy</b> app on your phone, subscribe to the topic below, and Relay sends alerts through that ntfy server. Anyone who knows the topic can read its alerts, so keep it random.</p>
 <p class="muted small">For notification taps to open the session, enable Phone access and pair the same phone browser that opens ntfy links. Use the normal browser, not a private tab or ntfy&#39;s separate in-app browser. The PC must be running and reachable on the same local network. If pairing is requested, open the notification in your already paired browser.</p>
 <label class="field">Topic<span class="inlinefield"><input id="alertTopic" maxlength="64" placeholder="Off" autocomplete="off" spellcheck="false"><button type="button" id="alertGenerate" class="button">Generate</button></span><small>Leave empty to turn phone alerts off.</small></label>

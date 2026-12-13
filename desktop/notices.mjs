@@ -16,7 +16,7 @@ for(const pkg of metadata.packages.filter(p=>p.source).sort((a,b)=>(a.name+a.ver
     // Fetch from the exact recorded source revision, never the moving default branch.
     const vcs=JSON.parse(await fs.readFile(path.join(directory,'.cargo_vcs_info.json'),'utf8'));
     const revision=vcs.git.sha1,repo=pkg.repository.replace(/\/$/,'').replace(/\.git$/,'');
-    for(const name of ['LICENSE','LICENSE-MIT','LICENSE-APACHE','LICENSE.md','COPYING']){
+    for(const name of ['LICENSE','LICENSE-MIT','LICENSE-APACHE','LICENSE.md','COPYING','LICENSE_MIT','LICENSE_APACHE-2.0']){
       const url=repo.replace('https://github.com/','https://raw.githubusercontent.com/')+'/'+revision+'/'+name;
       const local=path.join(cache,createHash('sha256').update(url).digest('hex')+'.txt');
       let text=await fs.readFile(local,'utf8').catch(()=>null);

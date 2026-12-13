@@ -1,6 +1,6 @@
 [package]
 name = "relay-desktop"
-version = "0.1.0"
+version = "0.2.7"
 edition = "2024"
 rust-version = "1.89"
 publish = false
@@ -12,11 +12,13 @@ tauri-build = { version = "2", features = [] }
 relay-desktop-host = { path = ".." }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dunce = "1"
 open = "5"
+sha2 = "0.10"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
