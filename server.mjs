@@ -709,6 +709,11 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Length':data.length,'Content-Disposition':"attachment; filename=\"relay-export.md\"; filename*=UTF-8''"+encodeURIComponent(base+'.md')});
       res.end(data);return;
     }
+    if(req.method==='GET' && name==='/api/usage-diagnostics') {
+      const days=Number(url.searchParams.get('days')||30);
+      if(![7,30,90].includes(days))throw issue(400,'Invalid date range.');
+      return send(200,store.usageDiagnostics(selectedProject(url.searchParams.get('project')).id,days));
+    }
     if(req.method==='GET' && name==='/api/analytics') {
       const days=Number(url.searchParams.get('days')||30);
       if(![7,30,90].includes(days)) throw issue(400,'Invalid date range.');
@@ -1124,6 +1129,8 @@ const server=http.createServer(async(req,res)=>{
       const codexModel=modelChoice(data.codexModel??prior.codexModel)||defaultCodexModel;
       const claudeModel=modelChoice(data.claudeModel??prior.claudeModel);
       const discussionRounds=data.discussionRounds==null?(prior.discussionRounds??2):Number(data.discussionRounds);
+      const collaborationRepairs=data.collaborationRepairs==null?(prior.collaborationRepairs??2):Number(data.collaborationRepairs);
+      if(!Number.isInteger(collaborationRepairs)||collaborationRepairs<0||collaborationRepairs>5)throw issue(400,'Automatic repairs must be between 0 and 5.');
       if(![0,1,2].includes(discussionRounds))throw issue(400,'Discussion depth must be 0, 1 or 2 revision rounds.');
       const limits=data.limits===undefined?prior.limits:checkLimits(data.limits);
       const alerts=data.alerts===undefined?prior.alerts:checkAlertSettings(data.alerts);
@@ -1137,7 +1144,8 @@ const server=http.createServer(async(req,res)=>{
       const autoResume=data.autoResume===undefined?prior.autoResume===true:data.autoResume===true;
       // Codex thread resume (docs/AGENT-THREADS.md): experimental, off unless the user turns it on.
       const codexThreadResume=data.codexThreadResume===undefined?prior.codexThreadResume===true:data.codexThreadResume===true;
-      store.saveSettings({...prior,codexModel,claudeModel,rates,discussionRounds,limits,alerts,idleMinutes,commandMinutes,askQuestions,concurrency,autoResume,codexThreadResume});
+      const compactContextTrial=data.compactContextTrial===undefined?prior.compactContextTrial===true:data.compactContextTrial===true;
+      store.saveSettings({...prior,codexModel,claudeModel,rates,discussionRounds,collaborationRepairs,limits,alerts,idleMinutes,commandMinutes,askQuestions,concurrency,autoResume,codexThreadResume,compactContextTrial});
       try{limitResets();}catch(error){console.error('Limit resets:',error.message);}
       // A higher limit (or a removed daily limit) may let queued tasks start now.
       dispatch();return send(200,{ok:true});
@@ -1228,7 +1236,8 @@ const server=http.createServer(async(req,res)=>{
       if(queue.find(data.task)?.acceptingMessages===false)throw issue(409,'This task is finishing. Your message is still in the composer; send it again once the task finishes.');
       const message=store.addDirection(project.id,data.id,data.task,text,attachments,requestKey);
       const active=queue.find(data.task);
-      const steering=active?.steer?.()===true;
+      const urgent=data.immediate===true || /^\s*(?:stop\b|wait\b|cancel\b|no[,!\s]|actually\b|correction\b|don't\b|do not\b)/i.test(text);
+      const steering=urgent && active?.steer?.()===true;
       const resumed=!active?store.continueCollaboration(project.id,data.task,message):null;
       if(resumed)dispatch();
       return send(201,{ok:true,message,steering,resumed});

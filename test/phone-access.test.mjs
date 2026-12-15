@@ -14,6 +14,8 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function unusedPort(address){const s=http.createServer();s.listen(0,address);await once(s,'listening');const port=s.address().port;await new Promise(r=>s.close(r));return port;}
 
 test('phone capabilities allow conversation controls and deny machine APIs, including future routes',()=>{
+  assert.equal(phoneRouteAllowed('GET','/api/usage-diagnostics'),true);
+  assert.equal(phoneRouteAllowed('POST','/api/usage-diagnostics'),false);
   for(const route of ['run','direction','questions','permissions/answer','stop','recover','pause'])assert.ok(phoneRouteAllowed('POST','/api/'+route));
   for(const route of ['phone-access','desktop/state','desktop/choose-folder','desktop/application','desktop/close','agents/action','agents/setup','agents/check','agents/tools','projects','projects/one/relay-import','restart','new-host-feature']){
     assert.equal(phoneRouteAllowed('POST','/api/'+route),false,route);

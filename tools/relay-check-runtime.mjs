@@ -20,7 +20,7 @@ export async function prepareRuntime(prefix='relay-context-'){
   const scratch=await fs.mkdtemp(path.join(os.tmpdir(),prefix)),root=path.join(scratch,'app'),hashes={};
   await fs.mkdir(root);
   for(const file of await fs.readdir(source))if(file.endsWith('.mjs')||file==='package.json')await fs.copyFile(path.join(source,file),path.join(root,file));
-  for(const folder of ['public','integrations','checks']){
+  for(const folder of ['src','public','integrations','checks']){
     try{await fs.cp(path.join(source,folder),path.join(root,folder),{recursive:true});}catch(e){if(e.code!=='ENOENT')throw e;}
   }
   async function hash(dir){for(const entry of await fs.readdir(path.join(root,dir),{withFileTypes:true})){

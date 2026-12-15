@@ -28,6 +28,17 @@ export function studioQuotaHTML(quota, now = Date.now(), disconnected = false) {
   return rows + '<span class="studio-quota-note' + (stale ? ' stale' : '') + '">' + (stale ? 'Stale · ' : '') + 'Account · ' + (age ? age + 'm ago' : 'just now') + '</span>';
 }
 
+// Compact account summary; full windows and reset times remain in Agent details.
+export function quotaSummaryHTML(quota, now = Date.now()) {
+  const windows=(quota?.limits||[]).filter(w=>Number.isFinite(w.usedPercent));
+  if(!windows.length)return '<span class="quota-summary stale">Limits unavailable</span>';
+  const peak=windows.reduce((a,b)=>a.usedPercent>=b.usedPercent?a:b);
+  const stale=!!quota.error||!quota.updatedAt||now-quota.updatedAt>600000||!!(peak.resetAt&&peak.resetAt<=now);
+  const used=Math.round(Math.max(0,Math.min(100,peak.usedPercent)));
+  const label=(stale?'Stale · ':'')+peak.label+' · '+used+'% used';
+  return '<span class="quota-summary'+(stale?' stale':used>=100?' exhausted':'')+'" title="'+esc(label)+'"><meter min="0" max="100" value="'+used+'" aria-label="'+esc(label)+'"></meter><span>'+esc(label)+'</span></span>';
+}
+
 export function quotaHTML(quota, now = Date.now()) {
   if (!quota?.limits?.length) return '<span class="agent-quota source">' + esc(quota?.error || 'Checking account limits…') + '</span>';
   const age = Math.max(0, now - (quota.updatedAt || 0)), stale = !!quota.error || !quota.updatedAt || age > 600000;

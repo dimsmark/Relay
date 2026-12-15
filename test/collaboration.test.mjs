@@ -110,15 +110,36 @@ test('new direction interrupts both writers, waits for them to exit, and preserv
   assert.equal(f.db.pendingDirections(f.task),0);
 });
 
-test('repeated review findings are repaired autonomously beyond the old repair budget',async t=>{
+test('identical review findings pause repairs and explicit Retry continues affected work',async t=>{
   const f=fixture(t);let rounds=0;
   await f.run(call=>{
     if(call.phase===3&&call.agent==='codex'&&rounds++<4)return 'Lighting still needs adjustment.\n## Verdict\nChanges needed';
     return normal(call);
   });
-  assert.equal(rounds,5);
-  assert.equal(f.db.task(f.task).state,'done');
-  assert.equal(f.db.collaborationWork(f.task).round,4);
+  assert.equal(rounds,2);
+  assert.equal(f.db.task(f.task).state,'blocked');
+  assert.match(f.db.task(f.task).note,/repeated/);
+  assert.equal(f.db.collaborationWork(f.task).round,1);
+  f.restart();
+  const resumed=f.db.enqueueRecovery(f.db.defaultProject.id,f.task,'retry'),calls=[];
+  await f.run(call=>{calls.push([call.phase,call.agent]);return normal(call);});
+  assert.deepEqual(calls,[[2,'claude'],[3,'claude'],[3,'codex']]);
+  assert.equal(f.db.task(resumed.task).state,'done');
+});
+
+test('different findings stop at the configured repair budget and retain passing work',async t=>{
+  const f=fixture(t,{settings:{rates:{},collaborationRepairs:2}}),builds=[];let reviews=0;
+  await f.run(call=>{if(call.phase===2)builds.push(call.agent);if(call.phase===3&&call.agent==='codex')return 'Finding '+(++reviews)+'\n## Verdict\nChanges needed';return normal(call);});
+  assert.equal(reviews,3);assert.deepEqual(builds,['claude','codex','claude','claude']);
+  assert.equal(f.db.task(f.task).state,'blocked');assert.match(f.db.task(f.task).note,/limit reached/);
+});
+
+test('ordinary queued additions do not interrupt either builder and reach the next turn',async t=>{
+  const f=fixture(t),builds=[];let sent=false,saw=false;
+  await f.run(call=>{if(call.phase===2){builds.push(call.agent);if(!sent){sent=true;f.db.addDirection(f.db.defaultProject.id,f.session,f.task,'Also document the controls',[],'queued');}assert.equal(call.signal.aborted,false);}
+    if(call.phase===3)saw=call.prompt.includes('Also document the controls');return normal(call);});
+  assert.deepEqual(builds,['claude','codex']);assert.ok(saw);assert.equal(f.db.task(f.task).state,'done');
+  assert.equal(f.db.messages(f.session).filter(m=>m.state==='interrupted').length,0);
 });
 
 test('restart and retry preserve the completed partner and resume unfinished work',async t=>{

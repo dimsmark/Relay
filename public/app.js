@@ -1,4 +1,6 @@
-import {quotaHTML} from './agent-quotas.js';
+import {quotaHTML, quotaSummaryHTML} from './agent-quotas.js';
+import {diagnosticsHTML} from './usage-diagnostics.js';
+let usageDiagnostics=null;
 import './desktop-state.js';
 import {createNameManager} from './manage-names.js';
 import {createPhoneSettings} from './phone-access.js';
@@ -474,6 +476,8 @@ function updateComposer(){
   $('#stop').textContent='View running task';
   const direct=$('#newTask'),canDirect=!!(id&&openChain());
   $('#directionToggle').hidden=!canDirect;
+  $('#immediateDirectionToggle').hidden=!target||target.mode!=='collaborate';
+  if($('#immediateDirectionToggle').hidden)$('#immediateDirection').checked=false;
   if(!canDirect)direct.checked=false;
   const asDirection=!!target;
   document.body.classList.toggle('directing',asDirection);
@@ -566,7 +570,7 @@ function roster(){
     const used=totals(latestRows.filter(r=>r.agent===key&&r.day===dateKey(new Date())));
     const allowance=sleeping(lim,Date.now()+skew,model)?limitLabel(lim,Date.now()+skew):'';
     const usage=(used.runs&&!used.metered?'Usage unreported':compact(tokenSum(used))+' tokens today')+(allowance?' · '+allowance:'');
-    return '<button class="party'+(on?' on':'')+'" data-select="'+key+'" title="Ask '+p.name+'" style="--agent:'+p.color+'"><span class="portrait"><canvas></canvas></span><span class="who"><strong>'+p.name+'</strong><small>'+esc(p.role)+'</small></span><span class="state '+(on||side||away?'busy':available?'':'off')+'" title="'+esc(status)+'">'+esc(status)+'</span><span class="agent-metrics"><small class="agent-usage" title="This project&#39;s recorded tokens today. Account quotas are shown separately.">'+esc(usage)+'</small>'+quotaHTML(state?.accountQuotas?.[key],Date.now()+skew)+'</span></button>';
+    return '<button class="party'+(on?' on':'')+'" data-select="'+key+'" title="Ask '+p.name+'" style="--agent:'+p.color+'"><span class="portrait"><canvas></canvas></span><span class="who"><strong>'+p.name+'</strong><small>'+esc(p.role)+'</small></span><span class="state '+(on||side||away?'busy':available?'':'off')+'" title="'+esc(status)+'">'+esc(status)+'</span>'+quotaSummaryHTML(state?.accountQuotas?.[key],Date.now()+skew)+'<span class="agent-metrics"><small class="agent-usage" title="This project&#39;s recorded tokens today. Account quotas are shown separately.">'+esc(usage)+'</small>'+quotaHTML(state?.accountQuotas?.[key],Date.now()+skew)+'</span></button>';
   }).join('')+((buttons)=>buttons?'<div class="wake-controls">'+buttons+'</div>':'')(ids.map(a=>wakeButtons(a)).join(''));
   if($('#roster').dataset.html===html)return;
   $('#roster').dataset.html=html;$('#roster').innerHTML=html;
@@ -595,30 +599,56 @@ function applyStudio(){
   document.body.classList.toggle('studio-focus',focus);
   $('#panelToggle').setAttribute('aria-expanded',String(!focus&&document.body.classList.contains('sideopen')));
   $('#studioFocus').setAttribute('aria-pressed',String(focus));
-  $('#studioFocus').textContent=focus?'Exit focus':'Studio focus';
+  $('#chatFocus').setAttribute('aria-pressed',String(!focus));
   $('#stage').dataset.view=mode;
   $('#studioToggle').setAttribute('aria-pressed',String(mode==='expanded'));
   $('#studioToggle').title=mode==='expanded'?'Collapse the studio to a team strip':'Show the studio';
 }
-$('#studioToggle').onclick=()=>{const anchor=readingAnchor();if(store.get('relay.studio.focus')==='true')store.set('relay.studio.focus','false');store.set('relay.studio',studioMode()==='expanded'?'compact':'expanded');applyStudio();restoreAnchor(anchor);};
-$('#studioFocus').onclick=()=>{const enabled=store.get('relay.studio.focus')!=='true';store.set('relay.studio.focus',String(enabled));studioHeight(enabled?innerHeight*.5:Number(store.get('relay.studio.height'))||innerHeight*.36);applyStudio();};
-// The handle works with a pointer or keyboard; clamp height to preserve a usable conversation.
+$('#studioToggle').onclick=()=>{const anchor=readingAnchor();if(store.get('relay.studio.focus')==='true')store.set('relay.studio.focus','false');store.set('relay.studio',studioMode()==='expanded'?'compact':'expanded');applyStudio();restoreStudioHeight();restoreAnchor(anchor);};
+function setStudioFocus(enabled){
+  const anchor=readingAnchor();store.set('relay.studio.focus',String(enabled));
+  applyStudio();restoreStudioHeight();restoreAnchor(anchor);
+}
+$('#studioFocus').onclick=()=>setStudioFocus(true);
+$('#chatFocus').onclick=()=>setStudioFocus(false);
 const resizeStudio=$('#studioResize');
 function studioHeight(value){
-  const max=Math.max(160,Math.min(600,Math.floor(innerHeight*.55))),height=Math.max(160,Math.min(max,value));
+  const focus=store.get('relay.studio.focus')==='true';
+  const available=$('#studio .center').clientHeight||innerHeight;
+  const min=80,max=Math.max(min,Math.min(600,Math.floor(available*(focus?.55:.30))));
+  const height=Math.max(min,Math.min(max,Number.isFinite(value)?value:180));
   $('#stage').style.setProperty('--studio-height',height+'px');
-  resizeStudio.setAttribute('aria-valuemax',String(max));resizeStudio.setAttribute('aria-valuenow',String(Math.round(height)));
+  resizeStudio.setAttribute('aria-valuemin',String(min));resizeStudio.setAttribute('aria-valuemax',String(max));resizeStudio.setAttribute('aria-valuenow',String(Math.round(height)));
   return height;
 }
-const savedHeight=Number(store.get('relay.studio.height'));
-studioHeight(store.get('relay.studio.focus')==='true'?innerHeight*.5:savedHeight||innerHeight*.36);
+function restoreStudioHeight(){
+  const focus=store.get('relay.studio.focus')==='true';
+  studioHeight(focus?innerHeight*.5:Number(store.get('relay.studio.chatHeight'))||Math.min(160,innerHeight*.14));
+}
+function saveStudioHeight(value){
+  // Resizing is a chat layout preference; immersive Studio keeps its own proportions.
+  if(store.get('relay.studio.focus')==='true')setStudioFocus(false);
+  store.set('relay.studio.chatHeight',studioHeight(value));
+}
+restoreStudioHeight();
 let studioDrag=null;
 resizeStudio.onpointerdown=e=>{if(e.button!==0)return;studioDrag={y:e.clientY,height:$('#scene').clientHeight};resizeStudio.setPointerCapture(e.pointerId);e.preventDefault();};
-resizeStudio.onpointermove=e=>{if(studioDrag)studioHeight(studioDrag.height+e.clientY-studioDrag.y);};
-resizeStudio.onlostpointercapture=()=>{if(studioDrag){store.set('relay.studio.height',resizeStudio.getAttribute('aria-valuenow'));studioDrag=null;}};
-resizeStudio.onpointerup=e=>{resizeStudio.releasePointerCapture(e.pointerId);};
-resizeStudio.onkeydown=e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();const n=e.key==='Home'?160:e.key==='End'?600:Number(resizeStudio.getAttribute('aria-valuenow'))+(e.key==='ArrowUp'?-24:24);store.set('relay.studio.height',studioHeight(n));};
-addEventListener('resize',()=>studioHeight(store.get('relay.studio.focus')==='true'?innerHeight*.5:Number(store.get('relay.studio.height'))||innerHeight*.36));
+document.addEventListener('pointermove',e=>{if(studioDrag)studioHeight(studioDrag.height+e.clientY-studioDrag.y);});
+function finishStudioDrag(){if(studioDrag){saveStudioHeight(Number(resizeStudio.getAttribute('aria-valuenow')));studioDrag=null;}}
+resizeStudio.onlostpointercapture=finishStudioDrag;
+document.addEventListener('pointerup',finishStudioDrag);
+document.addEventListener('pointercancel',finishStudioDrag);
+resizeStudio.onkeydown=e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();const n=e.key==='Home'?80:e.key==='End'?600:Number(resizeStudio.getAttribute('aria-valuenow'))+(e.key==='ArrowUp'?-24:24);saveStudioHeight(n);};
+addEventListener('resize',restoreStudioHeight);
+new ResizeObserver(restoreStudioHeight).observe($('#studio .center'));
+function applyAgentDetails(){
+  const expanded=store.get('relay.agentDetails')==='true';
+  $('#stage').classList.toggle('agent-details',expanded);
+  $('#agentDetails').setAttribute('aria-expanded',String(expanded));
+  $('#agentDetails').textContent=expanded?'Less detail':'Agent details';
+}
+$('#agentDetails').onclick=()=>{store.set('relay.agentDetails',String(store.get('relay.agentDetails')!=='true'));applyAgentDetails();};
+applyAgentDetails();
 for(const button of all('.studio-rooms button'))button.addEventListener('click',()=>{store.set('relay.studio','expanded');applyStudio();});
 $('#expand').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('#scene').requestFullscreen();}catch(e){alertMsg(e.message);}};
 
@@ -1121,7 +1151,7 @@ function taskCard(){
       '<div class="limitopts">'+wakeButtons(limited)+'<span class="muted small">You can wait and retry after the reset, retry on another model below (Settings only change new tasks)'+(continuedSession()?'':', hand this step to another agent below (it keeps the goal, the work so far and your follow-ups)')+', or</span>'+
       (lim.resetAt?(lim.alert?'<span class="ev good">'+(lim.alerted?'Reset alert sent':'Phone alert set for the reset')+'</span>'+(lim.alerted?'':'<button type="button" class="linkbtn" data-limit-alert="'+limited+'" data-off>Cancel alert</button>'):'<button type="button" class="button" data-limit-alert="'+limited+'">Alert me at reset</button>'):'<span class="muted small">(no reset time was reported, so Relay can’t alert you at the reset)</span>')+'</div></div>':'';
     const lanesStage=!!point.stage.parallel||point.stage.agent==='relay';
-    const why=t.state==='blocked'&&chain.mode==='pair'?(point.message?.detail?splitDetail(point.message.detail)[0]:'Build together stopped.')+' Read the saved stage output. Files have been left as they are.':t.state==='blocked'?'Verification still asks for changes after a repair round. All work is kept; retry the repair, hand it to another agent, or add direction.':point.stage.stage+' '+(stateLabels[t.state]||t.state).toLowerCase()+(point.message?.detail?': '+splitDetail(point.message.detail)[0]:'.');
+    const why=t.state==='blocked'&&chain.mode==='pair'?(point.message?.detail?splitDetail(point.message.detail)[0]:'Build together stopped.')+' Read the saved stage output. Files have been left as they are.':t.state==='blocked'?(t.note||'Verification still asks for changes after a repair round. All work is kept; retry the repair, hand it to another agent, or add direction.'):point.stage.stage+' '+(stateLabels[t.state]||t.state).toLowerCase()+(point.message?.detail?': '+splitDetail(point.message.detail)[0]:'.');
     actions=limitHTML+'<p class="failnote">'+esc(why)+'</p>'+
       '<div class="recover"><button type="button" class="button" data-recover="retry">Retry '+esc(point.stage.stage)+'</button>'+(lanesStage?'':modelRetryHTML(t,point,'retry'))+
       (continuedSession()||lanesStage?'':'<span class="switch"><select id="switchAgent" aria-label="Agent to take over this step">'+others.map(a=>'<option value="'+a+'"'+(state?.agents[a]?'':' disabled')+'>'+esc(agentName(a))+'</option>').join('')+'</select><button type="button" class="button" data-recover="switch">Switch agent</button></span>')+
@@ -1256,6 +1286,12 @@ function syncSheetButtons(){
   const docked=detailsPinned&&!sheet.hidden;
   if(docked&&!$('#studio').classList.contains('details-pinned'))openSide(false);
   $('#studio').classList.toggle('details-pinned',docked);
+  const collapsed=docked&&sheetView()==='details'&&store.get('relay.details.collapsed')==='1';
+  $('#studio').classList.toggle('details-collapsed',collapsed);
+  $('#sheetCollapse').hidden=!docked||sheetView()!=='details';
+  $('#sheetCollapse').textContent=collapsed?'‹':'›';
+  $('#sheetCollapse').setAttribute('aria-expanded',String(!collapsed));
+  $('#sheetCollapse').setAttribute('aria-label',collapsed?'Expand pinned details':'Collapse pinned details');
   sheet.setAttribute('role',docked&&sheetView()==='details'?'region':'dialog');
   $('#sheetPin').hidden=sheetView()==='questions';
   $('#sheetPin').setAttribute('aria-pressed',String(detailsPinned));
@@ -1263,8 +1299,10 @@ function syncSheetButtons(){
   $('#sheetPin').title=detailsPinned?'Unpin task details':'Keep task details open';
   for(const b of all('#taskcard .tbdetails'))b.setAttribute('aria-expanded',String(sheetView()==='details'));
 }
+$('#sheetCollapse').onclick=()=>{store.set('relay.details.collapsed',store.get('relay.details.collapsed')==='1'?null:'1');syncSheetButtons();};
 function openSheet(view,{opener=document.activeElement,focus=true,health=false,activity=false}={}){
   if(view==='questions'&&!openRequest())return;
+  if(view==='details'&&focus)store.set('relay.details.collapsed',null);
   if(sheetView()==='questions'&&view!=='questions')flushQuestionDraft();
   if(sheet.hidden)sheetOpener=opener&&opener!==document.body?opener:null;
   sheet.dataset.view=view;sheet.hidden=false;
@@ -2060,7 +2098,7 @@ $('#scene').addEventListener('studio-open-panel',e=>{
   if(store.get('relay.studio.focus')==='true'){store.set('relay.studio.focus','false');applyStudio();}
   openSide(true);showTab(e.detail);$('[data-tab="'+e.detail+'"]').focus();
 });
-$('#panelToggle').onclick=()=>{if(store.get('relay.studio.focus')==='true'){store.set('relay.studio.focus','false');studioHeight(Number(store.get('relay.studio.height'))||innerHeight*.36);applyStudio();openSide(true);}else openSide(!document.body.classList.contains('sideopen'));};
+$('#panelToggle').onclick=()=>{if(store.get('relay.studio.focus')==='true'){store.set('relay.studio.focus','false');restoreStudioHeight();applyStudio();openSide(true);}else openSide(!document.body.classList.contains('sideopen'));};
 $('#sideClose').onclick=()=>openSide(false);
 // Left navigation: collapse to the icon strip (desktop only; at <=900px the strip/phone bar is the default and the button is hidden).
 function applyNav(){
@@ -2357,7 +2395,7 @@ function render(){
 }
 setInterval(()=>{for(const el of all('[data-since]'))if(el.dataset.since)el.textContent=clock(Date.now()+skew-Number(el.dataset.since));tickAgo();},1000);
 function totals(rows){
-  const t={runs:0,metered:0,priced:0,input:0,read:0,write:0,output:0,reported:0,estimated:0};
+  const t={runs:0,metered:0,partial:0,priced:0,input:0,read:0,write:0,output:0,reported:0,estimated:0};
   for(const r of rows)for(const k of Object.keys(t))t[k]+=r[k]||0;return t;
 }
 function showStats(){
@@ -2385,11 +2423,13 @@ function showStats(){
   const series=dates.map(d=>ids.map(id=>value(totals(latestRows.filter(r=>r.day===d&&r.agent===id)))));
   const max=Math.max(...series.map(a=>a.reduce((s,v)=>s+v,0)),0.000001);
   const bars=series.map((vals,i)=>'<div class="bar" title="'+dates[i]+' · '+vals.map((n,j)=>people[ids[j]].name+' '+(chart==='tokens'?fmt(n):usd(n))).join(' · ')+'">'+vals.map((n,j)=>'<i style="--agent:'+people[ids[j]].color+';height:'+(118*n/max)+'px"></i>').join('')+'</div>').join('');
-  $('#insights').innerHTML='<div class="tiles">'+tile('Total tokens',t.runs&&!t.metered?'—':fmt(tokenSum(t)),t.metered+' of '+t.runs+' runs metered')+tile('Known cost',t.priced?usd(cost):'—',t.priced+' of '+t.runs+' runs priced')+tile('Agent runs',fmt(t.runs),'In the selected period')+'</div>'+
+  $('#insights').innerHTML='<div class="tiles">'+tile('Known tokens',t.runs&&!t.metered?'—':fmt(tokenSum(t)),t.metered+' of '+t.runs+' runs metered · '+t.partial+' partial')+tile('Known cost',t.priced?usd(cost):'—',t.priced+' of '+t.runs+' runs priced')+tile('Agent runs',fmt(t.runs),'In the selected period')+'</div>'+
    '<div class="panel chartpanel"><div class="sectionhead"><h2>Daily usage</h2><div class="legend">'+ids.map(k=>'<span>'+dot(k)+people[k].name+'</span>').join('')+'</div><select id="chartmode" aria-label="Chart metric"><option value="tokens">Tokens</option><option value="cost">Known cost</option></select></div><div class="plot" aria-label="Daily totals">'+bars+'</div><div class="axis"><span>'+dates[0]+'</span><span>'+dates.at(-1)+'</span></div></div>'+
    '<div class="panel tablepanel"><h2>Agent breakdown</h2><div class="tablewrap"><table><thead><tr><th>Agent</th><th>Runs</th><th>Input</th><th>Cache reads</th><th>Cache writes</th><th>Output</th><th>Reported USD</th><th>Estimated USD</th></tr></thead><tbody>'+
    ids.map(k=>{const rows=latestRows.filter(r=>r.agent===k),v=totals(rows);return '<tr><td>'+dot(k)+' '+people[k].name+'</td><td>'+v.runs+'</td>'+rateKeys.map(key=>'<td>'+(v.metered?fmt(v[key]):'—')+'</td>').join('')+'<td>'+(rows.some(r=>r.reported!=null)?usd(v.reported):'—')+'</td><td>'+(rows.some(r=>r.estimated!=null)?usd(v.estimated):'—')+'</td></tr>';}).join('')+
-   '</tbody></table></div><p class="muted">Input excludes cached tokens. Known cost combines reported usage value and estimates for runs with configured rates. Subscription charges and local electricity are outside these totals.</p></div>';
+   '</tbody></table></div><p class="muted">Input excludes cached tokens. Known cost combines reported usage value and estimates for runs with configured rates. Subscription charges and local electricity are outside these totals.</p></div>'+diagnosticsHTML(usageDiagnostics);
+  const exportUsage=$('#exportUsageDiagnostics');
+  if(exportUsage)exportUsage.onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(usageDiagnostics,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='relay-usage-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
   $('#chartmode').value=chart;$('#chartmode').onchange=e=>{chart=e.target.value;showStats();};
 }
 $('#days').onchange=e=>{days=Number(e.target.value);lastStats=0;refresh();};
@@ -2468,6 +2508,7 @@ async function refresh(){
     // Usage reloads every 10 seconds while a task runs, when one finishes, and every 30 seconds otherwise.
     if(!lastStats||(wasActive&&!state.active)||Date.now()-lastStats>(state.active?10000:30000)){
       const period=days;const rows=await api('analytics?days='+period);
+      if(page==='analytics')usageDiagnostics=await api('usage-diagnostics?days='+period);
       if(period===days){latestRows=rows;showStats();lastStats=Date.now();}
     }
     if($('#alert').dataset.offline){alertMsg();delete $('#alert').dataset.offline;}
@@ -2492,8 +2533,9 @@ async function deliver({text,attachments,quoted,ask=null}){
   if(mention&&!body&&!attachments.length)throw new Error(target?'Write your message after the agent name.':'Write your message after @'+mention+'.');
   const sendText=quoteText(quoted,agentName)+body;
   const payload=ask?{id,text:sendText,mode:ask,access:'read',side:true,attachments}:target?{id,task:target.latest.id,text:sendText,attachments}:{id,text:sendText,mode:mention||modeSelect.value,access:accessSelect.value,attachments};
+  if(target)payload.immediate=$('#immediateDirection').checked;
   if(!id&&!ask&&!target)payload.team=newSessionTeam();
-  const signature=JSON.stringify([projectId,id,text,attachments,quoted,ask]);
+  const signature=JSON.stringify([projectId,id,text,attachments,quoted,ask,payload.immediate]);
   const attemptKey='relay.submission.'+projectId+'.'+(id||'new');
   if(submission?.signature!==signature){try{submission=JSON.parse(store.get(attemptKey)||'null');}catch{}}
   if(submission?.signature!==signature)submission={signature,key:newKey(),endpoint:target?'direction':'run',payload};
@@ -2510,6 +2552,7 @@ async function deliver({text,attachments,quoted,ask=null}){
   if(attempt.payload.team)store.set(teamDraftKey(),null);
   store.set(attemptKey,null);
   submission=null;
+  $('#immediateDirection').checked=false;
   return {direction:attempt.endpoint==='direction'||!!ask,session:data.session};
 }
 $('#composer').onsubmit=async e=>{
@@ -2710,9 +2753,11 @@ function settings(){
   $('#preferror').textContent='';
   $('#codexModel').value=state.settings.codexModel??'';
   $('#codexThreadResume').checked=state.settings.codexThreadResume===true;
+  $('#compactContextTrial').checked=state.settings.compactContextTrial===true;
   $('#claudeModel').value=state.settings.claudeModel??'';
   $('#askQuestions').checked=state.settings.askQuestions===true;
   $('#discussionRounds').value=String(state.settings.discussionRounds??2);
+  $('#collaborationRepairs').value=String(state.settings.collaborationRepairs??2);
   $('#concurrency').value=String(state.settings.concurrency??2);
   $('#autoResume').checked=state.settings.autoResume===true;
   $('#idleMinutes').value=state.settings.idleMinutes??20;$('#commandMinutes').value=state.settings.commandMinutes??60;
@@ -2788,7 +2833,7 @@ $('#prefs').onsubmit=async e=>{
   const limits={action:$('#limAction').value};
   for(const k of limitFields){const v=$('#lim'+k).value;limits[k[0].toLowerCase()+k.slice(1)]=v===''?null:Number(v);}
   store.set('relay.chime',$('#chime').checked?'1':null);if($('#chime').checked)unlockAudio();
-  try{await api('settings',{rates,codexModel:$('#codexModel').value,codexThreadResume:$('#codexThreadResume').checked,claudeModel:$('#claudeModel').value,askQuestions:$('#askQuestions').checked,discussionRounds:Number($('#discussionRounds').value),concurrency:Number($('#concurrency').value),autoResume:$('#autoResume').checked,limits,alerts:alertForm(),idleMinutes:$('#idleMinutes').value===''?null:Number($('#idleMinutes').value),commandMinutes:$('#commandMinutes').value===''?null:Number($('#commandMinutes').value)});
+  try{await api('settings',{rates,codexModel:$('#codexModel').value,codexThreadResume:$('#codexThreadResume').checked,compactContextTrial:$('#compactContextTrial').checked,claudeModel:$('#claudeModel').value,askQuestions:$('#askQuestions').checked,discussionRounds:Number($('#discussionRounds').value),collaborationRepairs:Number($('#collaborationRepairs').value),concurrency:Number($('#concurrency').value),autoResume:$('#autoResume').checked,limits,alerts:alertForm(),idleMinutes:$('#idleMinutes').value===''?null:Number($('#idleMinutes').value),commandMinutes:$('#commandMinutes').value===''?null:Number($('#commandMinutes').value)});
     // Close only once the saved settings have loaded: closing with stale ones means reopening shows old values,
     // and saving again would undo this change. The form still holds the chosen values, so saving again is safe.
     if(!await refresh()){$('#preferror').textContent='Settings saved, but Relay couldn’t reload them. Save again or close once Relay is reachable.';return;}

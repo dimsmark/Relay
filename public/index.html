@@ -44,7 +44,7 @@
   <section id="studio" class="workspace">
     <div class="center">
       <div class="stage" id="stage">
-        <div class="studio-toolbar"><div class="studio-rooms" role="group" aria-label="Studio rooms"><button type="button" data-room="all" aria-pressed="false" hidden>All rooms</button><button type="button" data-room="workshop" aria-pressed="true">Workshop</button><button type="button" data-room="lounge" aria-pressed="false" hidden>Lounge</button><button type="button" data-room="rest" aria-pressed="false">Rest room <span id="sleepCount"></span></button><button type="button" data-room="gallery" aria-pressed="false" hidden>Art room</button><button type="button" data-room="library" aria-pressed="false" hidden>Library</button></div><button type="button" id="studioFocus" class="iconbtn" aria-pressed="false">Studio focus</button></div>
+        <div class="studio-toolbar"><div class="studio-rooms" role="group" aria-label="Studio rooms"><button type="button" data-room="all" aria-pressed="false" hidden>All rooms</button><button type="button" data-room="workshop" aria-pressed="true">Workshop</button><button type="button" data-room="lounge" aria-pressed="false" hidden>Lounge</button><button type="button" data-room="rest" aria-pressed="false">Rest room <span id="sleepCount"></span></button><button type="button" data-room="gallery" aria-pressed="false" hidden>Art room</button><button type="button" data-room="library" aria-pressed="false" hidden>Library</button></div><div class="focus-controls" role="group" aria-label="Workspace focus"><button type="button" id="chatFocus" class="iconbtn" aria-pressed="true">Chat focus</button><button type="button" id="studioFocus" class="iconbtn" aria-pressed="false">Studio focus</button></div></div>
         <div class="sceneFrame" id="sceneFrame"><div id="scene" class="scene" aria-label="Animated pixel art studio: connected lounge, workshop and rest room, showing what each agent is doing">
           <div class="livebadge"><b class="signal"></b> LIVE VIEW</div><button class="expand" id="expand" title="Full screen studio" aria-label="Full screen studio"><i data-icon="expand"></i></button>
           <canvas id="room" width="1080" height="360" aria-hidden="true"></canvas>
@@ -52,7 +52,7 @@
           <div class="actor" data-agent="claude"><button type="button" class="tag" title="Open Claude Code’s activity">Claude Code</button><canvas></canvas></div>
         </div></div>
         <div id="studioResize" class="studio-resize" role="separator" aria-label="Studio height; use arrow keys to resize" aria-orientation="horizontal" aria-valuemin="160" aria-valuemax="600" aria-valuenow="320" tabindex="0"></div>
-        <div class="teamstrip"><div class="roster" id="roster"></div><button id="studioToggle" class="iconbtn studiotoggle" aria-pressed="false" title="Show the studio"><i data-icon="studio"></i><span>Studio</span></button></div>
+        <div class="teamstrip"><div class="roster" id="roster"></div><div class="team-actions"><button id="agentDetails" type="button" class="iconbtn" aria-expanded="false" aria-controls="roster">Agent details</button><button id="studioToggle" type="button" class="iconbtn studiotoggle" aria-pressed="false" title="Show the studio"><i data-icon="studio"></i><span>Studio</span></button></div></div>
       </div>
 
       <div id="archivedSession" class="archived-session" hidden><span>This session is archived. Sending a message restores it.</span><button id="restoreSession" type="button" class="button">Restore</button></div>
@@ -95,7 +95,8 @@
             </select></label>
             <label class="selectlabel copt"><span class="sr">Permissions</span><select id="access" aria-label="Agent permissions"><option value="full">Full access</option><option value="project">Project edits</option><option value="read">Read only</option></select></label>
             <span class="kbd copt" aria-hidden="true">Ctrl ↵</span>
-            <label id="directionToggle" class="dirtoggle" hidden title="Start a separate task instead of adding to the current work"><input type="checkbox" id="newTask"><span>Separate task</span></label>
+          <label id="directionToggle" class="dirtoggle" hidden title="Start a separate task instead of adding to the current work"><input type="checkbox" id="newTask"><span>Separate task</span></label>
+          <label id="immediateDirectionToggle" class="dirtoggle" hidden title="Interrupt running agents to apply this correction now. Ordinary additions wait for the next turn."><input type="checkbox" id="immediateDirection"><span>Apply immediately</span></label>
             <button type="button" id="stop" class="button danger" hidden>Stop</button>
             <span class="askgroup" hidden><button class="button asknow" type="submit" data-ask="codex">Ask Codex now</button><button class="button asknow" type="submit" data-ask="claude">Ask Claude now</button></span>
             <button class="send" id="send"><i data-icon="play"></i><span id="sendLabel">Run</span></button>
@@ -106,7 +107,7 @@
     </div>
 
     <div id="sheet" class="sheet" hidden role="dialog" aria-labelledby="sheetTitle">
-      <div class="sheethead"><strong id="sheetTitle">Task details</strong><button type="button" id="sheetPin" class="button" aria-pressed="false" title="Keep task details open">Pin</button><button type="button" id="sheetClose" class="iconbtn" aria-label="Close">✕</button></div>
+      <div class="sheethead"><strong id="sheetTitle">Task details</strong><button type="button" id="sheetCollapse" class="iconbtn" aria-label="Collapse pinned details" aria-expanded="true" hidden>›</button><button type="button" id="sheetPin" class="button" aria-pressed="false" title="Keep task details open">Pin</button><button type="button" id="sheetClose" class="iconbtn" aria-label="Close">✕</button></div>
       <div class="sheetbody" id="sheetBody">
         <div id="taskdetails" class="taskcard taskdetails"></div>
         <div id="questioncard" class="taskcard questioncard" data-tone="asking" hidden aria-live="polite"></div>
@@ -256,11 +257,13 @@
 <details id="dotsLiveScope" data-browser-only><summary>Proposed live Dots scope · disabled</summary><div id="dotsLiveScopeBody"><p class="muted small">Open to inspect the proposed data, recipient, transport and revocation scope. Opening sends nothing to Dots.</p></div></details>
 <label class="field">Codex model<input id="codexModel" list="codexChoices" maxlength="180" autocomplete="off"><small>Choose a suggestion or enter a model available to your Codex login. Blank uses gpt-6-astra (or the configured Relay default).</small></label>
 <label class="check"><input type="checkbox" id="codexThreadResume">Continue Codex sessions (experimental). Keeps Codex’s earlier context within each conversation; savings vary. Off by default. Applies to future turns.</label>
+<label class="check"><input type="checkbox" id="compactContextTrial">Compact history trial (experimental). Preserves user messages and recent work; older agent reports stay searchable. Fresh single-agent Full access turns only; saved sessions and other modes keep their current behavior. Off by default.</label>
 <datalist id="codexChoices"><option value="gpt-6-astra"></option><option value="gpt-5.6-sol"></option><option value="gpt-5.6-terra"></option><option value="gpt-5.6-luna"></option><option value="gpt-5.5"></option></datalist>
 <label class="field">Claude Code model<input id="claudeModel" list="claudeChoices" maxlength="180" autocomplete="off" placeholder="Claude Code default"><small>Choose an alias or enter a full model ID. Blank uses sonnet.</small></label>
 <datalist id="claudeChoices"><option value="sonnet"></option><option value="opus"></option><option value="fable"></option><option value="haiku"></option></datalist>
 <label class="check"><input type="checkbox" id="askQuestions">Agents may ask me questions: an agent that needs a decision only you can make pauses its stage and shows a short question form. Applies from the next agent turn.</label>
 <label class="field">Legacy discussion depth<select id="discussionRounds"><option value="2">Thorough: up to 2 revision rounds</option><option value="1">Quick: 1 revision round</option><option value="0">Direct: decide after the first challenge</option></select><small>Only used by the older Autonomous team workflow. Work together uses a short plan without debate rounds.</small></label>
+<label class="field">Automatic repair rounds<input type="number" id="collaborationRepairs" min="0" max="5" value="2"><small>Work together pauses after this many repair rounds, or when reviewers repeat identical findings. Default: 2. Retry explicitly to continue; completed files are kept.</small></label>
 <label class="check"><input type="checkbox" id="autoResume">Restart held tasks when a usage limit resets. Off: Relay shows Resume on the task and starts nothing. On: Relay starts the task again by itself once the reset time passes, which can spend money while you’re away. A task is only held if its stage hadn’t started; one that hit the limit partway still needs Retry. Without a reported reset time, a task always waits for you.</label>
 <label class="field">Tasks at the same time<select id="concurrency"><option value="1">1: one task at a time</option><option value="2">2 (default)</option><option value="3">3</option><option value="4">4</option></select><small>Tasks in different projects can run side by side. A project never runs two tasks at once, and projects that share a folder take turns. Tasks running together share your Claude and Codex usage limits. While a daily spending limit is set, Relay runs one task at a time.</small></label>
 <label class="check"><input type="checkbox" id="notify">Notify me when a task finishes or needs attention while Relay is in the background</label>

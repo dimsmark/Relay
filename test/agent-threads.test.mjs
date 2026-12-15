@@ -468,7 +468,7 @@ test('compaction is found in either record form, only after the given offset', a
   assert.match(freshReasons.compacted, /compacted/);
 });
 
-test('a thread that compacts during a turn is retired, and the next turn starts fresh from Relay\'s conversation', async t => {
+test('a thread that compacts stays saved and subsequent turns preserve delta prompts and accounting', async t => {
   const f = fixture(t), codex = codexHomeFor(t);
   // Each run writes to the thread's session file, as codex exec does.
   const writing = compact => call => { const id = call.thread.id || randomUUID(); if (!f.codex.threads.has(id)) f.codex.threads.set(id, {input: 0, read: 0, write: 0, output: 0});
@@ -490,22 +490,22 @@ test('a thread that compacts during a turn is retired, and the next turn starts 
   await f.run();
   assert.equal(f.codex.calls[2].thread.id, id);
   assert.equal(f.db.tasks(session).at(-1).state, 'done');
-  assert.deepEqual(f.db.agentThreads(session).codex, {...f.db.agentThreads(session).codex, active: false, lastReset: 'compacted'});
-  assert.match(f.notes(session).at(-1), /compacted its session during this turn.*starts fresh from Relay's saved conversation.*shortened to fit/);
+  assert.equal(f.db.agentThreads(session).codex.active,true);
+  assert.match(f.notes(session).at(-1), /compacted its session.*kept that context/);
+  const usedBefore=f.codex.threads.get(id).input;
   f.add('FOURTH REQUEST', {sessionId: session});
   await f.run();
   const fourth = f.codex.calls[3];
-  assert.deepEqual(fourth.thread, {id: null});
-  assert.match(fourth.prompt, /This is a conversation in Relay/);
-  assert.match(fourth.prompt, /FIRST REQUEST[\s\S]*THIRD REQUEST[\s\S]*FOURTH REQUEST/);
-  assert(f.notes(session).includes('Codex started fresh: ' + freshReasons.compacted + '.'));
+  assert.deepEqual(fourth.thread, {id});
+  assert.match(fourth.prompt, /continuing your earlier session/);
+  assert.match(fourth.prompt, /FOURTH REQUEST/);
   const fresh = f.db.agentThread(session, 'codex');
-  assert(fresh.thread && fresh.thread !== id && fresh.last_reset === 'compacted');
-  // The new thread's usage is its own, not measured from the retired thread's totals.
-  assert.equal(f.last(session).input, f.codex.threads.get(fresh.thread).input);
+  assert.equal(fresh.thread,id);
+  assert.equal(f.db.usageDiagnostics(f.db.defaultProject.id).calls.some(c=>c.compacted),true);
+  assert.equal(f.last(session).input,f.codex.threads.get(id).input-usedBefore);
 });
 
-test('a turn that compacts and then fails retires the thread, and the error says Retry starts fresh', async t => {
+test('a turn that compacts then fails keeps its thread for Retry', async t => {
   const f = fixture(t), codex = codexHomeFor(t);
   const {session} = f.add('Start');
   await f.run();
@@ -514,13 +514,13 @@ test('a turn that compacts and then fails retires the thread, and the error says
   f.add('Long work', {sessionId: session});
   await f.run();
   assert.equal(f.codex.calls.length, 2, 'not repeated automatically');
-  assert.match(f.last(session).detail, /turn failed after compacting.*Retry starts fresh from Relay’s saved conversation, shortened to fit/);
-  assert.equal(f.db.agentThread(session, 'codex').thread, null);
+  assert.match(f.last(session).detail, /turn failed after compacting.*Retry continues that context/);
+  assert.equal(f.db.agentThread(session, 'codex').thread, id);
   f.add('Retry it', {sessionId: session});
   await f.run();
-  assert.equal(f.codex.calls[2].thread.id, null);
-  assert.match(f.codex.calls[2].prompt, /This is a conversation in Relay[\s\S]*Long work/);
-  assert.notEqual(f.db.agentThread(session, 'codex').thread, id);
+  assert.equal(f.codex.calls[2].thread.id, id);
+  assert.match(f.codex.calls[2].prompt, /continuing your earlier session[\s\S]*Long work/);
+  assert.equal(f.db.agentThread(session, 'codex').thread, id);
 });
 
 test('every resumed turn repeats the core briefing: rules, project context and the task goal', async t => {

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { estimate } from './metrics.mjs';
+import { estimate, diagnosticsStore } from './metrics.mjs';
 import { providerLimit } from '../agents/provider-limits.mjs';
 import { route, routes, stageAccess, legacyModes, agentIds, attachedMode, agentsMeta, assignments, section, verdict, objections } from '../../public/routes.js';
 import {summary, parseOptions} from '../../public/markdown.js';
@@ -75,7 +75,7 @@ export function openStore(directory, defaultFolder) {
     // Run records (session health): when the agent last produced output, the model the turn was launched
     // with ('' = the CLI default; NULL = not recorded, older turns), and whether `model` came from the
     // provider ('reported') or was filled in from the configuration ('configured').
-    addColumns('messages',{activity:'INTEGER',configured:'TEXT',model_source:'TEXT'});
+    addColumns('messages',{activity:'INTEGER',configured:'TEXT',model_source:'TEXT',usage_partial:'INTEGER DEFAULT 0'});
     // Whether this run's provider stream reports child agents (1), does not (0), or it predates tracking (NULL).
     addColumns('messages',{child_tracking:'INTEGER'});
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS message_submission ON messages(submission) WHERE submission IS NOT NULL');
@@ -648,11 +648,11 @@ export function openStore(directory, defaultFolder) {
     return Number(db.prepare("INSERT INTO messages (session,author,state,created,mode,edits,rates,access,stage,task,step,attempt) VALUES (?,?,'running',?,?,?,?,?,?,?,?,?)").run(id,agent,Date.now(),mode,+edits,JSON.stringify(rates),access,stage,taskId,step,attempt).lastInsertRowid);
   }
   function recordUsage(id, usage, rates) {
-    db.prepare('UPDATE messages SET input=?,read=?,write=?,output=?,reported=?,estimated=?,model=?,model_source=? WHERE id=?').run(usage.input,usage.read,usage.write,usage.output,usage.cost,estimate(usage,rates),usage.model,usage.model?(usage.assumed?'configured':'reported'):null,id);
+    db.prepare('UPDATE messages SET input=?,read=?,write=?,output=?,reported=?,estimated=?,model=?,model_source=?,usage_partial=? WHERE id=?').run(usage.input,usage.read,usage.write,usage.output,usage.cost,estimate(usage,rates),usage.model,usage.model?(usage.assumed?'configured':'reported'):null,usage.partial?1:0,id);
   }
   function analytics(days,projectId=defaultProject.id) {
     const since = new Date(); since.setHours(0,0,0,0); since.setDate(since.getDate()-days+1);
-    return db.prepare("SELECT author agent, date(created / 1000,'unixepoch','localtime') day, count(*) runs, count(input) metered, sum(input) input,sum(read) read,sum(write) write,sum(output) output,sum(reported) reported,sum(CASE WHEN reported IS NULL THEN estimated END) estimated,count(coalesce(reported,estimated)) priced FROM (SELECT messages.author,messages.state,messages.created,input,read,write,output,reported,estimated FROM messages JOIN sessions ON messages.session=sessions.id WHERE sessions.project_id=? UNION ALL SELECT author,state,created,input,read,write,output,reported,estimated FROM removed_usage WHERE project_id=?) WHERE author IN ('codex','claude','qwen') AND state NOT IN ('skipped','held') AND created>=? GROUP BY day,author ORDER BY day,author").all(projectId,projectId,since.getTime());
+    return db.prepare("SELECT author agent, date(created / 1000,'unixepoch','localtime') day, count(*) runs, count(input) metered, sum(usage_partial) partial, sum(input) input,sum(read) read,sum(write) write,sum(output) output,sum(reported) reported,sum(CASE WHEN reported IS NULL THEN estimated END) estimated,count(coalesce(reported,estimated)) priced FROM (SELECT messages.author,messages.state,messages.created,input,read,write,output,reported,estimated,usage_partial FROM messages JOIN sessions ON messages.session=sessions.id WHERE sessions.project_id=? UNION ALL SELECT author,state,created,input,read,write,output,reported,estimated,usage_partial FROM removed_usage WHERE project_id=?) WHERE author IN ('codex','claude','qwen') AND state NOT IN ('skipped','held') AND created>=? GROUP BY day,author ORDER BY day,author").all(projectId,projectId,since.getTime());
   }
   // Project decisions. Only "accepted" decisions travel with handoffs; "proposed" ones await the user.
   const decisions=projectId=>db.prepare('SELECT id,text,status,source,created,updated FROM decisions WHERE project_id=? ORDER BY id').all(projectId);
@@ -895,6 +895,7 @@ export function openStore(directory, defaultFolder) {
   db.exec(`CREATE TABLE IF NOT EXISTS removed_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, author TEXT NOT NULL, state TEXT NOT NULL,
       created INTEGER NOT NULL, input INTEGER, read INTEGER, write INTEGER, output INTEGER, reported REAL, estimated REAL);
     CREATE INDEX IF NOT EXISTS removed_usage_by_date ON removed_usage(created);`);
+  addColumns('removed_usage',{usage_partial:'INTEGER DEFAULT 0'});
   const missingSession=()=>Object.assign(new Error('Session not found in this project.'),{status:404});
   // The session and its side chats (each side chat is a session of its own).
   function sessionFamily(projectId,sessionId){
@@ -936,7 +937,7 @@ export function openStore(directory, defaultFolder) {
     {
       const archives=db.prepare('SELECT archive FROM claude_sessions WHERE session IN '+list).all(...ids).map(r=>r.archive);
       const stopped=quietSessions(ids);
-      db.prepare("INSERT INTO removed_usage(project_id,author,state,created,input,read,write,output,reported,estimated) SELECT ?,author,state,created,input,read,write,output,reported,estimated FROM messages WHERE author IN ('codex','claude','qwen') AND session IN "+list)
+      db.prepare("INSERT INTO removed_usage(project_id,author,state,created,input,read,write,output,reported,estimated,usage_partial) SELECT ?,author,state,created,input,read,write,output,reported,estimated,usage_partial FROM messages WHERE author IN ('codex','claude','qwen') AND session IN "+list)
         .run(projectId,...ids);
       const roots=db.prepare('SELECT DISTINCT coalesce(root,id) root FROM tasks WHERE session IN '+list).all(...ids).map(r=>r.root);
       db.prepare('DELETE FROM child_runs WHERE message IN (SELECT id FROM messages WHERE session IN '+list+')').run(...ids);
@@ -1118,7 +1119,7 @@ export function openStore(directory, defaultFolder) {
   const todos=todoStore(db);
   // Tasks waiting for a slot in any project (an application update waits for these too).
   extras.queuedCount=()=>db.prepare("SELECT count(*) n FROM tasks WHERE state='queued'").get().n;
-  return {...extras,...todos,collaborationWork,saveCollaborationWork,continueCollaboration,pairWork,savePairWork,pairWorkFor,relayNote,savePermission,permission,permissionsFor,settings, projects, project, createProject, get defaultProject(){return defaultProject;}, renameProject, deleteProject, renameSession, sessions, session, messages, tasks, task, begin, startAgent, recordUsage, analytics,
+  return {...extras,...todos,...diagnosticsStore(db),collaborationWork,saveCollaborationWork,continueCollaboration,pairWork,savePairWork,pairWorkFor,relayNote,savePermission,permission,permissionsFor,settings, projects, project, createProject, get defaultProject(){return defaultProject;}, renameProject, deleteProject, renameSession, sessions, session, messages, tasks, task, begin, startAgent, recordUsage, analytics,
     claudeSession,claudeAttachment,attachClaude,claudeStarted,finishClaude,agentThread,saveAgentThread,resetAgentThread,agentThreads,
     phonePairing,rememberPhoneAddress,rememberPhoneSession,providerLimits,setProviderLimit,wakeAgent,messagePage,messageControls,
     enqueue,askDirection,enqueueRecovery,recoveryPoint,claimNext,waiting,cancelQueued,holdTask,limitWaits,autoResume,stopWaiting,runningChildren,

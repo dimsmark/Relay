@@ -161,8 +161,8 @@ export async function threadContext(thread, home = codexHome()) {
 }
 // Codex compacts a session near its context limit: it keeps the user's messages verbatim and replaces the rest
 // (its replies, tool output, files read) with opaque encrypted state Relay cannot check. Its session file then
-// holds a top-level "compacted" record or a response item of type "compaction". As a precaution, a thread that
-// compacted is retired and the next turn starts fresh from Relay's saved conversation (within its prompt budget).
+// holds a top-level "compacted" record or a response item of type "compaction". Relay records this event and
+// keeps the session, including its native tool context, while repeating the current goal and project rules.
 // The session file's current size: a turn checks only what was written after this point.
 export async function threadLogSize(thread, home = codexHome()) {
   if (!/^[0-9a-f-]{8,64}$/i.test(String(thread || ''))) return null;

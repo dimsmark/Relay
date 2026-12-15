@@ -121,7 +121,9 @@ test('a running desktop task shows in the Studio room and reaches PhoneBox throu
   await delay(33000);
   assert.ok(pushes.length > before, 'viewer heartbeat delivered');
   assert.ok(pushes.every(p => p.value === 'Claude Code working' && p.relay.running === 1), 'Idle never replaced the running status');
-  const yielded = (await active.get('phonebox')).feed;
+  // viewerCovers clears its snapshot while awaiting /health. Observe a completed probe,
+  // rather than racing that brief empty snapshot at the heartbeat boundary.
+  const yielded = await until(async()=>{const feed=(await active.get('phonebox')).feed;return feed?.result==='yielded'&&feed.viewer?feed:null;},'viewer coverage snapshot');
   assert.equal(yielded.result, 'yielded');
   assert.equal(yielded.sentAt, ownSentAt, 'the desktop app itself sent nothing more');
   assert.equal(yielded.viewer.value, 'Claude Code working');

@@ -36,6 +36,12 @@ For a first look, choose **Read only** and try:
 
 ## Feature tour
 
+### More space for the conversation
+
+**Chat focus** uses the available conversation width and keeps the Studio shallow above it. Drag the divider (or use its arrow keys) to adjust the room height. **Studio focus** restores the immersive connected rooms. Your focus and chat-height preferences are saved.
+
+Agent status and quota indicators stay in a compact row; **Agent details** expands the full readings. A pinned **Task details** panel can collapse without losing its pin. On narrow screens it sits below the conversation, leaving the composer accessible.
+
 ### A team you can direct
 
 Use either agent on its own or let both plan, build, and review together. Give them separate responsibilities, shared instructions, and models available to your accounts. Follow streamed replies and tool activity, answer questions, and send follow-ups as the work develops.
@@ -55,7 +61,7 @@ Pin **Task details** beside the conversation to keep progress visible. The sessi
 
 ### Know when your agents can work
 
-Agent cards show available account quota windows, percentages used, reset times, and reading freshness. Idle agents rest when a fresh, applicable limit is exhausted; agents doing work stay awake. Missing or stale readings are labeled rather than treated as confirmed availability.
+The compact agent row shows the most-used reported quota window. Expand **Agent details** for all available windows, percentages used, reset times, and reading freshness. Idle agents rest when a fresh, applicable limit is exhausted; agents doing work stay awake. Missing or stale readings are labeled rather than treated as confirmed availability.
 
 ![Agent cards showing example account quota bars and reset times](assets/readme/account-quotas.png)
 
@@ -177,6 +183,8 @@ node desktop/package-check.mjs
 ```
 
 Start with the **[project map](docs/project-structure.md)**, **[desktop build guide](desktop/README.md)**, or **[publishing guide](desktop/PUBLISHING.md)**. More guides are in the **[documentation index](docs/README.md)**.
+
+To investigate token usage, open **Usage & costs → Usage diagnostics**. Relay records local per-call measurements, labels missing usage, and lets you export them. **Settings → Automatic repair rounds** limits repeated collaboration repairs (default: two). Ordinary follow-ups wait for the next turn; choose **Apply immediately** for urgent corrections. See the [usage guide](docs/USAGE-OPTIMIZATION.md) for accounting limits and context-preservation details.
 
 Use disposable data for testing. Live-provider checks are opt-in and consume provider quota. Include reproduction steps and relevant versions in bug reports; remove private conversations, credentials, and project paths from shared evidence.
 

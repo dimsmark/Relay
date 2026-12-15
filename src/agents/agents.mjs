@@ -3,7 +3,7 @@ import { spawn, execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { meter } from '../core/metrics.mjs';
+import { invocationMeter } from '../core/metrics.mjs';
 import { providerLimit } from './provider-limits.mjs';
 import { routes, route, stageAccess, modes, objections, verdict, section, assignments } from '../../public/routes.js';
 import { questionInstruction } from '../workflows/questions.mjs';
@@ -14,15 +14,10 @@ export {command} from './agent-setup.mjs';
 export { routes, route, stageAccess, modes, objections, verdict };
 export const defaultCodexModel=process.env.RELAY_CODEX_MODEL?.trim() || 'gpt-6-astra';
 
-const briefFormat=['Write the brief with exactly these markdown headings, in this order:',
+const briefFormat=['Keep the handoff concise. Use these three headings:',
   '## Goal — one or two sentences: what the user wants accomplished now.',
-  '## Constraints — limits the user stated and the accepted project decisions.',
-  '## Decisions — what has already been agreed in this conversation.',
-  '## Assumptions — reasonable defaults you are choosing for details the user left open (for example visual style). State them; do not ask for them.',
-  '## Relevant files — paths mentioned in the conversation, or "None mentioned".',
-  '## Acceptance checks — how the next agent can tell the work is done.',
-  '## Next action — the concrete step the next agent should take.',
-  '## Blockers — only problems that make progress impossible. Otherwise write "None".',
+  '## Decisions — accepted decisions, explicit user constraints and any necessary assumptions. Preserve permissions and prohibitions verbatim where needed.',
+  '## Next action — concrete steps, relevant file references, acceptance checks and any real blockers. Omit empty categories.',
   'Do not ask the user to restate the goal. Do not repeat an earlier brief; add what is new.'].join('\n');
 
 export const discussion=[
@@ -99,7 +94,7 @@ export function similarity(a,b){
 }
 export function briefProblems(text,previous){
   const problems=[];
-  if(String(text).trim().length<120)problems.push('the brief is too short to hand off');
+  if(!section(text,'goal')?.trim()||!(section(text,'decisions')||section(text,'assumptions'))?.trim()||!section(text,'next action')?.trim())problems.push('the goal, decisions or assumptions, and next action must contain useful text');
   if(!heading('goal').test(text))problems.push('it has no Goal section');
   if(!heading('(decisions|assumptions)').test(text))problems.push('it records no Decisions or Assumptions');
   if(!heading('next action').test(text))problems.push('it has no Next action');
@@ -267,9 +262,10 @@ export function buildPrompt(agent, messages, handoff, edits, mode, stageInstruct
       'When sharing an image in your reply, use Markdown image syntax with descriptive alt text and its project-relative file path or HTTPS URL. Wrap paths containing spaces in angle brackets.',
       'When you refer to a project file, write its project-relative path in backticks (for example `src/app.js`); the user can click it to open the file.',
       'Your instructions for this turn follow the conversation below.', ...context];
-  const done = messages.filter(m => m.state === 'done');
+  const done = messages.filter(m => extras.protectHistory ? m.stage!=='Withdrawn'&&!['skipped','held'].includes(m.state)&&!!m.text : m.state === 'done');
   const user = done.findLast(m => m.author === 'user');
   const tail = ['Your instructions for this turn. ' + role,
+    'Be concise by default. Progress updates should be one or two sentences with a new finding, blocker or meaningful milestone. Final replies should lead with the outcome, then essential changes, verification and unresolved issues. Skip repeated plans, chronological recaps, embellishment and empty sections. Handoffs carry new decisions, constraints, evidence and next action; a passing review can be short. Expand when the user asks or correctness needs detail. Do not shorten code, omit requirements or weaken verification to meet a length target.',
     edits ? 'Make project changes only when requested by the user.' : 'This turn is read-only. Give your answer in chat.',
     stageInstruction || (handoff ? stageInstructionFor(agent, mode) : 'Answer the latest user request in light of this conversation.'),
     ...(extras.todos ? [todoInstruction(extras.todos)] : []),
@@ -306,11 +302,17 @@ export function buildPrompt(agent, messages, handoff, edits, mode, stageInstruct
       if (entry.checks?.length) files.commandsRun = entry.checks.slice(-15).map(c => (c.ok ? 'ok: ' : 'failed: ') + c.command);
     }
     // The latest user request is never shortened; everything else has its own fixed cap.
-    return JSON.stringify({ author: entry.author, text: entry === user ? entry.text : shorten(entry.text, messageLimit), ...files });
+    return JSON.stringify({ ...(extras.protectHistory?{id:entry.id,state:entry.state,previousMessage:entry.contextPrevious??null}:{}), author: entry.author, text: extras.protectHistory||entry === user ? entry.text : shorten(entry.text, messageLimit), ...files });
   });
   const fixed = head.join('\n').length + tail.join('\n').length + 200;
   const room = promptLimit - fixed;
   const sizes = pieces.map(p => p.length + 1);
+  // The trial may omit older agent reports, never silently cut protected user wording or working history.
+  // A caller receiving null must use the ordinary prompt, with the trial recorded as bypassed.
+  if(extras.protectHistory){
+    if(sizes.reduce((a,b)=>a+b,0)>historyBudget||fixed+sizes.reduce((a,b)=>a+b,0)>promptLimit)return null;
+    return [...head,'Conversation in chronological order (JSON lines):',...pieces,'',...tail].join('\n');
+  }
   const userIndex = done.indexOf(user);
   const restated = 'The user’s latest request (earlier in this task):';
   // A fixed history budget keeps the cut point stable; it only shrinks when the head and tail are unusually large.
@@ -619,6 +621,7 @@ function runProcess({agent, model, folder, prompt, access, images=[], continuati
     const args = [...bin.args, ...launchArgs(agent,access,model,agent==='codex'?images:[],continuation,{permission:grant,...threadArgs})];
     const child = spawn(bin.file, args, {cwd: folder, env: agentEnvironment(), shell: false, windowsHide: true, stdio: 'pipe'});
     const parser = createParser(agent,{prompting:!!grant});
+    const readUsage=invocationMeter(agent,{resumed:!!continuation});
     let asking = false, worked = false;
     let diagnostic = '', timedOut = null, evidenceKey = '', lastEvent = Date.now(), sessionError=null, confirmedSession=false;
     const kill = () => {
@@ -658,7 +661,7 @@ function runProcess({agent, model, folder, prompt, access, images=[], continuati
           onSession?.(e.session_id);confirmedSession=true;
         }catch(error){sessionError=error;kill();return;}
       }
-      const usage = meter(agent, e);
+      const usage = readUsage(e);
       if (usage) onUsage(agent==='codex' && !usage.model ? {...usage,model:model||defaultCodexModel,assumed:true} : usage);
       const {phase, activity, children} = parser.feed(e);
       if (children && onChildren) onChildren([...children].map(c => ({...c})));

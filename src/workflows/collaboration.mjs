@@ -18,7 +18,7 @@ End with [[relay:parallel]] only when the two tasks can safely proceed independe
   else if (phase === 2) action = `Carry out ${agent}'s part of the shared plan${state.round ? ' and fix the latest peer-review findings' : ''}. ${state.parallel ? names[peer(agent)] + ' may be working concurrently on its part.' : 'The agents are taking turns because their work may overlap; inspect what is already done.'}
 Complete real work and run the relevant checks now. If you have no independent implementation task, check the existing result and help with remaining work without repeating your partner's edits. Report changed files, outputs, checks, and unfinished work so your partner can review it.`;
   else action = `Review ${names[peer(agent)]}'s actual work against the user's goal and the shared plan. Inspect project files and outputs yourself, including relevant work performed in the Start turn. The recorded files and commands are leads, not proof of success. Check visuals visually, code with code inspection and appropriate tests, gameplay in the running game when authorized. Read relevant files even when no edit record exists.
-This is a review turn: leave implementation fixes for the next work turn so both reviewers see a stable result. Explain specific findings and how to fix them. If access is missing, ask the user clearly. End with a concise "## Verdict" containing Pass, Changes needed, or Could not verify. Changes needed automatically sends both agents back to the work that needs fixing; there is no fixed repair-round budget. Never mark unseen visuals or untested gameplay as verified.`;
+This is a review turn: leave implementation fixes for the next work turn so both reviewers see a stable result. Explain specific findings and how to fix them. If access is missing, ask the user clearly. End with a concise "## Verdict" containing Pass, Changes needed, or Could not verify. Changes needed sends the implementation owner back to affected work within Relay's repair budget. Never mark unseen visuals or untested gameplay as verified.`;
   return common + '\n\n' + action;
 }
 
@@ -27,6 +27,10 @@ This is a review turn: leave implementation fixes for the next work turn so both
 export async function runCollaboration(store, job, adapters, runTurn) {
   const root = job.root ?? job.id;
   let state = store.collaborationWork(root) || {phase:0, round:0, completed:[], results:{}, parallel:false, direction:0};
+  const repairLimit=Number.isInteger(job.settings?.collaborationRepairs)?Math.max(0,Math.min(5,job.settings.collaborationRepairs)):2;
+  // An explicit recovery authorizes another bounded attempt; automatic retries cannot reset this.
+  const recoveringRepairs=state.repairBlocked && job.kind && job.kind!=='new';
+  if(recoveringRepairs)state={...state,repairBlocked:false,round:0,findings:null,phase:2,completed:[],results:{}};
   const save = () => store.saveCollaborationWork(root, state);
   const lineage = () => store.lineage(job.id);
   const latestDirection = () => lineage().filter(m => m.stage === 'Direction').at(-1)?.id || 0;
@@ -36,7 +40,7 @@ export async function runCollaboration(store, job, adapters, runTurn) {
   const steer = () => {
     const direction = latestDirection();
     if (direction <= state.direction) return false;
-    state = {...state, direction, completed:[], results:{}};
+    state = {...state, direction, completed:[], results:{},repairAgents:null,findings:null};
     revision++;
     for (const lane of controllers) { lane.steered = true; lane.ctrl.abort(); }
     job.phase = 'Picking up your message';
@@ -44,6 +48,8 @@ export async function runCollaboration(store, job, adapters, runTurn) {
     return true;
   };
   job.steer = steer;
+  // Ordinary additions are consumed by the next lane/phase without aborting completed work.
+  const acceptQueued=()=>{state.direction=latestDirection();save();};
   // Team setup changed these agents' models: restart their running turns on the new model. Unlike new
   // direction, the other agent keeps working and finished turns stay finished. job.settings is already updated.
   const restart = agents => {
@@ -57,9 +63,9 @@ export async function runCollaboration(store, job, adapters, runTurn) {
   };
   job.restart = restart;
   // A question answer only resumes the unfinished lane. Ordinary new direction can change both.
-  if (job.kind !== 'answer' && latestDirection() > state.direction) steer();
+  if (job.kind !== 'answer' && latestDirection() > state.direction) acceptQueued();
   else { state.direction = latestDirection(); save(); }
-  if (job.kind === 'continue') advance(Math.min(job.start_step, 3));
+  if (job.kind === 'continue'&&!recoveringRepairs) advance(Math.min(job.start_step, 3));
 
   const progress = () => {
     const lanes = Object.values(job.lanes || {});
@@ -80,6 +86,7 @@ export async function runCollaboration(store, job, adapters, runTurn) {
     const provider = job.override?.step === state.phase ? job.override.agent : agent;
     const interrupted = lineage().findLast(m => m.author === provider && m.state === 'interrupted');
     const lane = {...job, agent:provider, ctrl, parentSignal:job.ctrl.signal, collaborationTurn:true,
+      repairRound:state.round,
       start_step:state.phase, override:{step:state.phase, agent:provider}, turnInstruction:collaborationInstruction(state.phase, provider, state),
       turnNote:'Continue from the current files and latest peer findings. Check relevant existing work quietly; do not announce a routine interruption audit or repeat a generic catch-up opener. Report concrete findings and the next useful action.'+
         (interrupted?'\nLast interrupted output (may describe incomplete work):\n'+interrupted.text.slice(-6000)+'\nRecorded files: '+(interrupted.files||[]).join(', '):''),
@@ -116,11 +123,11 @@ export async function runCollaboration(store, job, adapters, runTurn) {
     while (true) {
       if (job.ctrl.signal.aborted) return 'stopped';
       if (job.pauseRequested) return 'paused';
-      if (latestDirection() > state.direction) steer();
+      if (latestDirection() > state.direction) acceptQueued();
       const phase = state.phase, beganAt = revision;
       job.step = phase; job.stepStarted = Date.now(); job.agent = routes.collaborate.stages[phase].agent;
       job.lanes = {};
-      const agents = phase === 0 ? ['codex'] : phase === 1 ? ['claude'] : ['claude','codex'];
+      const agents = phase === 0 ? ['codex'] : phase === 1 ? ['claude'] : phase===2&&state.repairAgents?.length?state.repairAgents:['claude','codex'];
       const statuses = [];
       if (phase >= 2 && state.parallel && !job.sequential) {
         // All lanes settle before reacting to steering or a failure; no orphan writer can survive
@@ -139,15 +146,29 @@ export async function runCollaboration(store, job, adapters, runTurn) {
       }
       if(job.ctrl.signal.aborted) return 'stopped';
       if (beganAt !== revision || statuses.includes('steered')) continue;
-      // A message can arrive after the adapter resolves but before its caller advances.
-      if (latestDirection() > state.direction) { steer(); continue; }
       const incomplete = ['asking','waiting_limit','error','paused','stopped'].find(s => statuses.includes(s));
       if (incomplete) return incomplete;
+      // A message can arrive after the adapter resolves but before its caller advances.
+      if (latestDirection() > state.direction) {
+        acceptQueued();
+        // At the final phase there is no next stage to receive the addition. Continue work once,
+        // using current files, rather than discarding completed results or losing the new request.
+        if(phase===3 || phase===0&&marker(state.results.codex?.text,'done')){state.repairAgents=null;advance(2);continue;}
+      }
       if (phase === 0 && marker(state.results.codex?.text, 'done')) return 'done';
       if (phase === 1) state.parallel = marker(state.results.claude?.text, 'parallel');
       if (phase < 3) { advance(phase + 1); continue; }
       const reviews = agents.map(agent => verdict(state.results[agent]?.text));
-      if (reviews.includes('changes')) { state.round++; advance(2); continue; }
+      if (reviews.includes('changes')) {
+        const findings=agents.filter((a,i)=>reviews[i]==='changes').map(a=>a+':'+state.results[a].text.trim()).join('\n');
+        state.repairAgents=agents.filter((a,i)=>reviews[i]==='changes').map(peer);
+        if(state.round>=repairLimit || state.findings===findings){
+          state.repairBlocked=true;save();
+          store.noteTask(job.id,state.findings===findings?'Automatic repairs paused: reviewers repeated the same findings. Work is preserved; inspect the findings and retry when ready.':'Automatic repair limit reached ('+repairLimit+'). Work is preserved; inspect unresolved findings and retry when ready.');
+          return 'blocked';
+        }
+        state.findings=findings;state.round++;advance(2);continue;
+      }
       if (reviews.some(v => v !== 'pass')) store.noteTask(job.id, 'Peer review finished with verification gaps. See each reviewer’s findings for what was checked and what could not be verified.');
       return 'done';
     }

@@ -25,7 +25,11 @@ try{
   const job=store.enqueue({requestKey:'ui',projectId:project,text:'Verify Relay usability',mode:'codex',access:'read',settings:{}});store.claimNext();
   const message=store.startAgent(job.session,'codex','codex',false,null,'read','Answer',job.task,0);
   const text='A saved answer for selecting and quoting.\n\n```relay-todos\n'+JSON.stringify({items:[{id:'verify',text:'Check notification navigation and selection actions',status:'in_progress'},{id:'repair',text:'Repair imported recovery keys',status:'done'}]})+'\n```';
-  store.finish(message,'done',text,null);store.finishTask(job.task,'done');store.close();
+  store.finish(message,'done',text,null);store.finishTask(job.task,'done');
+  const invocation=store.startInvocation(message,{stage:'Answer',reason:'stage',attempt:1,promptChars:1200,resumed:false});
+  store.updateInvocation(invocation,{usage:{input:100,read:20,write:0,output:30,cost:null},visibleChars:150,updates:2,outcome:'done',finished:Date.now()});
+  const unreported=store.startInvocation(message,{stage:'Answer',reason:'response-repair',attempt:2,promptChars:1400,resumed:false});
+  store.updateInvocation(unreported,{visibleChars:20,updates:1,outcome:'interrupted',finished:Date.now()});store.close();
   let log='';const backend=launch(node,[path.join(appRoot,'server.mjs')],{cwd:appRoot,env:{...process.env,RELAY_QUOTAS:'0',RELAY_PORT:'0',RELAY_DATA_DIR:dataDir,RELAY_DESKTOP_HOST:'1',RELAY_INITIAL_PROJECT:folder}});
   backend.stdout.on('data',b=>log+=b);backend.stderr.on('data',b=>log+=b);
   const base=await until(()=>{if(backend.exitCode!==null)throw Error(log);return log.match(/Relay studio is running at (http:\/\/127.0.0.1:\d+)/)?.[1];});
@@ -153,6 +157,7 @@ try{
   check('Per-agent usage is visible',await ev('document.querySelectorAll(".agent-usage").length===2'));
   await ev('document.querySelector("#settings").close();document.querySelector("#studioToggle").click()');
   check('Usage remains visible in compact studio',await ev('getComputedStyle(document.querySelector(".agent-usage")).display!=="none"'));
+  await click('#agentDetails');
   check('Account quota windows and resets visible beside agents',await ev(`document.querySelector('#roster').textContent.includes('79% used')&&document.querySelector('#roster').textContent.includes('92% used')&&document.querySelector('#roster').textContent.includes('resets')`));
   check('Account quotas remain visible in compact studio',await ev('getComputedStyle(document.querySelector(".agent-quota")).display!=="none"'));
   await shot('account-quotas');
@@ -171,6 +176,23 @@ try{
   check('Stale quota preserved and unavailable quota explained',true);
   await shot('account-quotas-stale');
   await navigate(base+'/?project='+project+'&session='+job.session+'#analytics');
+  await until(()=>ev('!!document.querySelector("#exportUsageDiagnostics")'));
+  check('Usage diagnostics expose known and unknown invocations',await ev('document.querySelector("#insights").textContent.includes("2 calls · 1 unknown")&&document.querySelector("#insights").textContent.includes("response-repair")'));
+  check('Diagnostics export is available',await ev('document.querySelector("#exportUsageDiagnostics").textContent==="Export JSON"'));
+  await ev('document.querySelector("#exportUsageDiagnostics").closest(".panel").querySelector("details").open=true;document.querySelector("#exportUsageDiagnostics").closest(".panel").scrollIntoView({block:"start"})');
+  await shot('usage-diagnostics');
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  check('Usage diagnostics fit narrow screens',await ev('document.documentElement.scrollWidth<=innerWidth+1'));
+  await ev('document.querySelector("#exportUsageDiagnostics").closest(".panel").scrollIntoView({block:"start"})');
+  await shot('usage-diagnostics-mobile');
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  await ev('document.querySelector(".settingsBtn").click()');
+  check('Automatic repair default is two',await ev('document.querySelector("#collaborationRepairs").value==="2"'));
+  await ev('document.querySelector("#collaborationRepairs").value="3";document.querySelector("#prefs").requestSubmit()');
+  await until(()=>ev('!document.querySelector("#settings").open'));
+  await ev('document.querySelector(".settingsBtn").click()');
+  check('Automatic repair setting persists',await ev('document.querySelector("#collaborationRepairs").value==="3"'));
+  await ev('document.querySelector("#settings").close()');
   await ev(`window.Notification=class {static permission='granted';constructor(title,options){this.title=title;this.options=options;window.testNotice=this;}close(){}};document.hasFocus=()=>false;localStorage.setItem('relay.notify','1');`);
   const queued=await(await post('run',{id:job.session,text:'Notification fixture',mode:'codex',access:'read'})).json();
   await ev('window.dispatchEvent(new Event("online"))');
@@ -197,6 +219,9 @@ try{
     await ev(`(()=>{const a=document.createElement('a');a.href=${JSON.stringify(link)};a.textContent='Notification';document.body.append(a);a.click();})()`);
     await until(()=>ev(`!!document.querySelector('article[data-id="${message}"]')`));
     check('Notification link opens exact session with legacy pairing',true);
+    await navigate(link+'#analytics');
+    await until(()=>ev('!!document.querySelector("#exportUsageDiagnostics")'));
+    check('Paired phone can read usage diagnostics',await ev('document.querySelector("#insights").textContent.includes("2 calls · 1 unknown")'));
   }
   check('No browser exceptions',errors.length===0);
   await fs.writeFile(path.join(out,'browser.json'),JSON.stringify({results,errors},null,2));

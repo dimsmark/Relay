@@ -27,6 +27,7 @@ let license=await fs.readFile(licenseFile).catch(()=>null);
 if(!license){license=await download(runtime.licenseUrl);await fs.writeFile(licenseFile,license);}
 if(sha(license)!==runtime.licenseSha256)throw Error('Node license checksum mismatch');
 const files=[
+  'src/agents/context-trial.mjs',
   'src/agents/agent-launcher.mjs','src/agents/agent-onboarding.mjs','src/platform/app-update.mjs','src/agents/agent-threads.mjs','src/agents/agent-setup.mjs','src/platform/desktop-state.mjs','src/agents/agents.mjs','src/platform/alerts.mjs','src/core/assets.mjs','src/agents/claude-sessions.mjs','src/workflows/collaboration.mjs',
   'src/content/export.mjs','src/content/gallery.mjs','src/workflows/handoff.mjs','src/projects/merge-resolution.mjs','src/core/metrics.mjs','src/workflows/pair.mjs','src/platform/permissions.mjs','src/platform/phone.mjs',
   'src/projects/project-connections.mjs','src/projects/project-files.mjs','src/projects/project-images.mjs','src/projects/project-profile.mjs',

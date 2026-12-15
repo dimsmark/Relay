@@ -959,12 +959,12 @@ async function laneTurn(store, job, {session, stage, index, lineage, decisions, 
   // replacing it: an edit made before the correction still counts for the folder check (scopeCheck).
   let carried = {files: [], checks: []}, recordedSoFar = carried;
   const signal = AbortSignal.any ? AbortSignal.any([job.ctrl.signal, lane.ctrl.signal]) : lane.ctrl.signal;
-  const call = text => adapters[agent]({agent, model: configured, folder: lane.folder, prompt: text, edits, access, images, continuation: null,
+  const measured=measuredCalls(store,id,rates,{mode:job.mode,stage:stage.stage,step:index});
+  const call = text => measured(adapters[agent],{agent, model: configured, folder: lane.folder, prompt: text, edits, access, images, continuation: null,
     onSession: () => {}, signal, timeouts: timeoutsFrom(job.settings),
     // A permission request waits for the user in this lane only; the other lane keeps running.
     permissions: job.permissions ? {broker: job.permissions, meta: {message: id, task: job.id ?? null, session: job.session, project: job.projectId ?? null}} : null,
     onUpdate: (value, phase) => { partial = value; state.phase = phase; job.phase = phase; store.progress(id, value, phase); },
-    onUsage: usage => store.recordUsage(id, usage, rates),
     onEvidence: evidence => {
       const merged = {...evidence, files: [...new Set([...carried.files, ...(evidence?.files || [])])], checks: [...carried.checks, ...(evidence?.checks || [])]};
       recordedSoFar = merged;
@@ -972,7 +972,8 @@ async function laneTurn(store, job, {session, stage, index, lineage, decisions, 
       store.evidence?.(id, merged);
     },
     onChildren: list => { for (const c of list) store.saveChild?.(id, c); },
-    onActivity: entry => { job.lastEvent = Date.now(); if (entry) { job.activity = job.activity || []; job.activity.push({...entry, text: projectRelative(projectRelative(entry.text, lane.folder), session.folder), message: id, agent}); if (job.activity.length > 80) job.activity.splice(0, job.activity.length - 80); } }});
+    onActivity: entry => { job.lastEvent = Date.now(); if (entry) { job.activity = job.activity || []; job.activity.push({...entry, text: projectRelative(projectRelative(entry.text, lane.folder), session.folder), message: id, agent}); if (job.activity.length > 80) job.activity.splice(0, job.activity.length - 80); } }},
+    {reason:stage.role==='cross-review'?'review-part':undefined});
   // Build, Fix and test-fix turns edit the folder: after each one, whether it succeeded, failed, hit a limit or
   // was stopped, Relay checks the folder (scopeCheck) and stops both agents on a change outside the agents'
   // files (nothing is reverted). The agent's own outcome and error are kept as they were.
@@ -1221,3 +1222,4 @@ export function outstandingFindings(review, commit, name = f => f) {
 }
 // Lowers a part review's headings so they don't shadow the combined review's own sections.
 const demote = text => String(text).replace(/^(\s*)#{1,4}(\s+)/gm, '$1#####$2').replace(/^(\s*)\*\*(\s*)(findings|coverage|verdict)/gim, '$1*·*$2$3');
+import { measuredCalls } from '../core/metrics.mjs';

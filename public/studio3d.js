@@ -152,7 +152,7 @@ export function createStudio({scene: host, people, drawPerson, onPick, hud, now 
     const width=host.clientWidth||432;
     const wide=width>=900;
     selectedRoom=requestedRoom==='all'&&!wide?'workshop':requestedRoom||(wide?'all':'workshop');
-    connected=!!center&&center.clientWidth>=1100&&host.closest('.stage')?.dataset.view==='expanded'&&selectedRoom==='all'&&!document.fullscreenElement;
+    connected=!!center&&document.body.classList.contains('studio-focus')&&center.clientWidth>=1100&&host.closest('.stage')?.dataset.view==='expanded'&&selectedRoom==='all'&&!document.fullscreenElement;
     center?.classList.toggle('studio-connected',connected);
     const height=host.clientHeight||144,ratio=width/height;
     hud.setRoomView(selectedRoom,wide);

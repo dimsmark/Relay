@@ -16,7 +16,7 @@ export function phoneAdapters(){
 }
 // Fail closed for new host APIs. A paired phone can work in existing projects;
 // machine setup, native programs and pairing management remain on loopback.
-const phoneReads=new Set(['state','studio-instance','messages','image','sessions','session','pair/conflicts','connections','references','reference-file','side-chats','file','file-info','changes','change-content','roadmap','notebook-preview','gallery','preferred-file','search','export','analytics']);
+const phoneReads=new Set(['state','studio-instance','messages','image','sessions','session','pair/conflicts','connections','references','reference-file','side-chats','file','file-info','changes','change-content','roadmap','notebook-preview','gallery','preferred-file','search','export','analytics','usage-diagnostics']);
 const phoneWrites=new Set(['permissions/answer','attachments','attachments/remove','files-exist','undo','profile','session/archive','session/delete','team','todos','notes','preferred','pair/resolve','references','gallery/briefs','gallery/review','side-chats','agent/wake','agent-context/reset','limit-alert','prompts','alert-test','settings','run','unqueue','recover','decisions','questions','pause','direction','lane/stop','pair/discard','stop']);
 export function phoneRouteAllowed(method,pathname){
   if(!pathname.startsWith('/api/'))return method==='GET'&&pathname!=='/phone'&&!pathname.startsWith('/studio-widget');
