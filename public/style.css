@@ -1146,3 +1146,24 @@ body:not(.studio-focus) #timeline,body:not(.studio-focus) .composer>*,body:not(.
   body:not(.studio-focus) .stage .sceneFrame{order:2;flex:none;margin-top:4px}
   body:not(.studio-focus) .stage .studio-resize{order:3;flex:none}
 }
+
+.studio-rooms.on-roof [data-room],.scene[data-render=rooftop] :is(#room,.studio-room-switch){display:none}
+.roof-options{display:flex;gap:4px}
+.roof-options button:disabled{opacity:.7;cursor:help}
+.roof-world.conservatory{background-image:url('/conservatory.png')}
+.roof-world:not(.conservatory) .garden-only,.conservatory .roof-seat,.conservatory>.roof-control:not(.garden-only):not(:has(.roof-cat)){display:none}
+.scene[data-render=rooftop]::before{content:"";position:absolute;inset:-24px;background:center/cover url('/rooftop.png');filter:blur(18px) brightness(.42)}
+.roof-world{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);aspect-ratio:3;width:100%;background:center/cover url('/rooftop.png');container-type:inline-size}
+.roof-effects,.roof-seat,.roof-world>.roof-control{position:absolute;pointer-events:none}
+.roof-effects,.roof-cat{width:100%;height:100%;display:block;image-rendering:pixelated}
+.roof-seat{background-image:url('/rooftop.png');clip-path:polygon(0 0,62% 8%,72% 53%,100% 67%,100% 83%,52% 100%,8% 89%)}
+.roof-seat:nth-of-type(2){clip-path:polygon(100% 0,38% 8%,28% 53%,0 67%,0 83%,48% 100%,92% 89%)}
+.roof-world>.roof-control{pointer-events:auto;border:none;background:none;padding:0;cursor:pointer;border-radius:6px}
+.roof-world>.roof-control:is(:hover,:focus-visible){outline:2px solid #ffe9ae;box-shadow:0 0 15px #fec28866}
+.roof-world .actor{width:9%;z-index:2}
+.roof-world .actor>canvas{pointer-events:auto;cursor:pointer;filter:drop-shadow(0 3px 2px #1c0f2c80)}
+.roof-world .actor>.roof-bubble{position:absolute;width:40%;bottom:78%;left:88%}
+.roof-world .actor .tag{font-size:clamp(8px,1.06cqw,12px);white-space:nowrap}
+.roof-world .studio-status{max-width:16cqw}
+.roof-world .roof-idle:not(:hover,:focus-within) .studio-status{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+@container (max-width:560px){.roof-world .actor{width:12%}.roof-world .studio-status{display:none}}

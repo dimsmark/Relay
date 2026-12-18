@@ -31,6 +31,9 @@ try{
     const realFetch=window.fetch;window.fetch=async(...args)=>{const r=await realFetch(...args);if(String(args[0]).includes('/api/state')&&r.ok){const d=await r.json();d.accountQuotas={codex:{updatedAt:Date.now(),limits:[{label:'Weekly',usedPercent:27,resetAt:Date.now()+86400000}]},claude:{updatedAt:Date.now(),limits:[{label:'5-hour',usedPercent:46,resetAt:Date.now()+3600000},{label:'Weekly',usedPercent:63,resetAt:Date.now()+86400000}]}};return new Response(JSON.stringify(d),{headers:r.headers});}return r;};
   `});
   await navigate();await click('#newsClose');await click('#navToggle');await click('#panelToggle');
+  await until(()=>ev('document.querySelectorAll(".roof-world .actor").length===2'));
+  check('Default rooftop loads with both agents',true);
+  await click('.studio-rooms.on-roof > button');
   await until(()=>ev('document.querySelector("#scene").dataset.render==="3d"'));
   let g=await geometry();check('1080p conversation receives at least 60% of workspace height',g.feed.height/g.center.height>=.60);
   check('Conversation uses full center width instead of decorative wings',g.feed.width/g.center.width>.95);

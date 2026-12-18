@@ -136,7 +136,7 @@ function pickAgent(agent){
 // The running task chosen in the Studio's Running list; the room shows it until it finishes.
 let studioPick=null;
 const studioSelection=projectSelection();
-const setScene=startStudio({onPick:pickAgent,onStage:reveal,onSettings:()=>settings(),
+const setScene=startStudio({loadRooftop:()=>import('./studio-rooftop.js'),onPick:pickAgent,onStage:reveal,onSettings:()=>settings(),
   onFeature:task=>{studioSelection.set(projectId,task);if(state)sceneState();},
   onOpenTask:row=>switchProject(row.projectId,row.session),
   onQueue:()=>{$('#waiting').scrollIntoView({block:'nearest'});$('#waiting').setAttribute('tabindex','-1');$('#waiting').focus();},
@@ -1514,6 +1514,7 @@ const chatPanes=[timeline,...Object.values(panes)];
 const nearLatest=scroll=>scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<70;
 function bottom(pane){
   pane.scroll.scrollTop=pane.scroll.scrollHeight;
+  pane.tailWidth=pane.scroll.clientWidth;
   pane.follow=true;
   pane.jump.hidden=true;
 }
@@ -1526,6 +1527,8 @@ for(const pane of chatPanes){
   list.before(button);pane.older=button;button.onclick=()=>loadOlder();
   scroll.addEventListener('scroll',()=>{
     if(!list.getClientRects().length)return;
+    // Reflow can dispatch scroll before ResizeObserver restores the tail.
+    if(pane.follow&&pane.tailWidth!==scroll.clientWidth){bottom(pane);return;}
     pane.follow=nearLatest(scroll);
     jump.hidden=pane.follow;
     if(!pane.follow&&scroll.scrollTop<90)loadOlder();
@@ -2446,7 +2449,7 @@ function sceneState(){
   let active=own;
   const pickRow=featured(running,{pick:studioPick});
   if(studioPick!=null&&pickRow?.id!==studioPick)studioPick=null;// the picked task finished
-  const shared={projectId:state.project.id,agents:state.agents,accountQuotas:state.accountQuotas,limits:state.providerLimits||{},models:{codex:state.settings?.codexModel||'',claude:state.settings?.claudeModel||''},waiting:state.waiting||[],skew,
+  const shared={projectId:state.project.id,completed:state.quests?.completed||0,agents:state.agents,accountQuotas:state.accountQuotas,limits:state.providerLimits||{},models:{codex:state.settings?.codexModel||'',claude:state.settings?.claudeModel||''},waiting:state.waiting||[],skew,
     running,busy:agentLoad(running),wakeRetry:ids.filter(a=>wakeTask(a)),agentContext:agentContext('codex')};
   const other=studioPick!=null&&studioPick!==own?.id?pickRow:null;
   const fallback=!own&&!other?running.find(r=>r.id===state.active?.id)||null:null;

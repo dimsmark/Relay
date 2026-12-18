@@ -71,7 +71,7 @@ const RESUME_GAP_MS=10000;
 // scene state ({active, latest, agents, lastAgent}) that is safe to call before either has loaded.
 // The setter also carries restart(mode) and dispose(). Studio owns one HUD for its whole life; only the
 // room behind it (3D or flat) is replaced, so conversation state elsewhere on the page is never touched.
-export function startStudio({onPick,onFeature,now,...actions}={}){
+export function startStudio({loadRooftop,onPick,onFeature,now,...actions}={}){
   const scene=document.querySelector('#scene');
   const leaveRoom=fn=>async(...args)=>{if(document.fullscreenElement===scene){try{await document.exitFullscreen();}catch{}}fn?.(...args);};
   const hud=createStudioHUD(scene,{people,onPick:leaveRoom(onPick),onFeature,...Object.fromEntries(Object.entries(actions).map(([key,fn])=>[key,leaveRoom(fn)]))});
@@ -132,7 +132,44 @@ export function startStudio({onPick,onFeature,now,...actions}={}){
     if(next!=='3d'){const probe=document.createElement('canvas');if(!probe.getContext('webgl2')&&!probe.getContext('webgl'))return startFlatRoom();}
     start3d();
   }
-  restart();
+  // The standalone widget keeps its original renderer and asset allowlist.
+  const rooms=document.querySelector('.studio-rooms');
+  const toggle=document.createElement('button');
+  toggle.type='button';
+  function startRoof(){
+    const gen=++generation;stop();mode='rooftop';say('');
+    scene.dataset.render=mode;
+    hud.setRoomView('workshop',false);
+    rooms.classList.add('on-roof');
+    toggle.textContent='Classic rooms';
+    loadRooftop().then(async m=>{
+      await m.loadRoof();
+      if(gen!==generation)return;
+      impl=m.createRoof({scene,rooms,hud,people,drawPerson,now,onFrame:beat(gen)});
+      if(pending)impl.update(pending);
+      showHelpers(pending);
+    }).catch(error=>{
+      if(gen!==generation)return;
+      console.warn('Rooftop unavailable',error);
+      classic();
+    });
+  }
+  function classic(){
+    rooms?.classList.remove('on-roof');
+    toggle.textContent='Rooftop';
+    restart();
+  }
+  if(rooms&&loadRooftop){
+    rooms.prepend(toggle);
+    toggle.onclick=()=>{
+      const roof=mode!=='rooftop';
+      try{localStorage.setItem('relay.rooftop',String(roof));}catch{}
+      if(roof)startRoof();else classic();
+    };
+    let roof=true;
+    try{roof=localStorage.getItem('relay.rooftop')!=='false';}catch{}
+    if(roof)startRoof();else classic();
+  }else restart();
 
   // Helper (child) agents: small working copies of their parent beside its name tag in the flat room. The 3D
   // room seats them at the Helper Hub instead, so there the row stays only for screen readers (and as the
@@ -161,7 +198,8 @@ export function startStudio({onPick,onFeature,now,...actions}={}){
     if(projectId!==undefined&&nextProject!==projectId){
       // No footsteps, children, completion effects, open panels or camera from the previous project.
       const nextMode=mode==='flat'?'flat':'3d';
-      stop();saved=null;lastSet=0;pending=state;hud.reset();restart(nextMode);
+      stop();saved=null;lastSet=0;pending=state;hud.reset();
+      if(mode==='rooftop')startRoof();else restart(nextMode);
     }
     projectId=nextProject;
     scene.dataset.project=nextProject||'';
@@ -172,7 +210,7 @@ export function startStudio({onPick,onFeature,now,...actions}={}){
     hud.update({...state,discussing:interpret(state||{}).mood==='discuss'});impl?.update(state,{resumed});
   };
   set.restart=restart;
-  set.dispose=()=>{if(disposed)return;disposed=true;generation++;stop();hud.dispose();notice.remove();};
+  set.dispose=()=>{if(disposed)return;disposed=true;generation++;stop();toggle.remove();rooms?.classList.remove('on-roof');hud.dispose();notice.remove();};
   // For checks in the browser: which room is showing and which room loops are still running.
   scene.studio={restart,get mode(){return mode;},stats(){const t=performance.now();return {mode,generation,running:Object.keys(beats).filter(k=>t-beats[k]<1500).map(Number),...impl?.stats?.()};}};
   return set;
