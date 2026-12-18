@@ -6,6 +6,7 @@
 - [Publishing releases](../desktop/PUBLISHING.md): build, sign, upload, and verify an OTA release.
 - [Usage diagnostics and efficiency](USAGE-OPTIMIZATION.md): inspect local usage logs, control repair rounds, and compare completed tasks.
 - [Compact history trial](CONTEXT-TRIAL.md): preserve user wording and retrieve older reports in an opt-in experiment.
+- [Task continuity](TASK-CONTINUITY.md): review agent-reported decisions, assumptions and verification, and promote rules to the Notebook.
 - [Studio viewer and PhoneBox](studio-widget.md): run the separate viewer and connect a display.
 - [Roadmap](../ROADMAP.md): implemented work and remaining plans.
 

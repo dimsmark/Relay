@@ -72,6 +72,7 @@ The compact agent row shows the most-used reported quota window. Expand **Agent 
 | **Projects and sessions** | Separate work by folder, rename conversations, archive old sessions, and restore them later. |
 | **Search and conversation layouts** | Search saved history; switch between a timeline, side-by-side replies, and chat bubbles. |
 | **Notebook** | Keep project notes, decisions, connections, and pinned references available to your agents. |
+| **Task continuity** | Review decisions, assumptions, open questions and verification reports from recent turns, and promote a rule into the Notebook for both agents. See [Task continuity](docs/TASK-CONTINUITY.md). |
 | **Gallery** | Browse outputs, compare images, annotate references, and keep preferred versions. |
 | **Side chats** | Ask a focused question about selected text while keeping a separate conversation and draft. |
 | **Continue Claude session** | Bring a saved Claude Code conversation into Relay without modifying the original transcript. |
