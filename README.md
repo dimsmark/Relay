@@ -6,7 +6,7 @@ Give your agents a goal and steer their work from a shared conversation. The Que
 
 **[Download for Windows](https://github.com/dimsmark/Relay/releases/latest)** · [Get started](#get-started) · [Feature tour](#feature-tour) · [Run from source](#run-from-source) · [Contributing](#development)
 
-![Relay's Quest Board with three task columns below the Studio and a question from Codex on the right](assets/readme/quest-board.png)
+![Codex and Claude Code in the rooftop Studio](assets/readme/rooftop.png)
 
 *Screenshots use staged tasks, conversations, quotas, and update versions.*
 
@@ -50,13 +50,19 @@ Open **History** to revisit completed tasks in the selected project. A star, moo
 
 Drag the vertical divider to resize chat. Pin **Task details** to dock it above the conversation while keeping the composer visible. For a wider conversation, select **Chat focus**. Select **Quest Board** in the top bar to return. Narrower windows use the conversation layout.
 
+### Rooftop Studio
+
+Click an agent or desk to inspect activity. Select the noticeboard to see task stages or a question bubble to answer. Agents follow the aisles around the desks and take the stairs to the lounge. After 20 completed tasks, select **Garden** to visit the conservatory.
+
+![Codex working at the desk while Claude Code rests in the lounge](assets/readme/rooftop-rest.png)
+
 ### More space for the conversation
 
 Messages run from oldest to newest in the timeline, chat bubbles, and each side-by-side column. Scroll up to read earlier messages. Select **Jump to latest** to return to the bottom and follow new replies.
 
 ![Studio focus with connected rooms framing a shared conversation](assets/readme/studio.png)
 
-**Chat focus** uses the available conversation width and keeps the Studio shallow above it. Drag the divider (or use its arrow keys) to adjust the room height. **Studio focus** restores the immersive connected rooms. Your focus and chat-height preferences are saved.
+**Chat focus** uses the available conversation width and keeps the Studio shallow above it. Drag the divider (or use its arrow keys) to adjust the room height. Choose **Classic rooms** and then **Studio focus** to see the connected rooms shown above. Your focus and chat-height preferences are saved.
 
 Agent status and quota indicators stay in a compact row; **Agent details** expands the full readings. A pinned **Task details** panel can collapse without losing its pin. On narrow screens it sits below the conversation, leaving the composer accessible.
 

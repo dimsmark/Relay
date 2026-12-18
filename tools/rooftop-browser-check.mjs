@@ -55,10 +55,13 @@ try{
     const {createRoof}=await import('/studio-rooftop.js');
     const {people,drawPerson}=await import('/studio-sprites.js');
     const host=document.createElement('div');document.body.append(host);
-    host.style.cssText='position:absolute;top:0;width:900px;height:300px';
+    host.className='scene';
+    host.dataset.render='rooftop';host.id='motionFixture';
+    host.style.cssText='position:absolute;left:0;top:0;width:1200px;height:400px;max-height:none;z-index:99999';
     for(const actor of scene.querySelectorAll('.actor')){
       const clone=actor.cloneNode(true);clone.querySelector('.roof-bubble').remove();host.append(clone);
     }
+    for(const status of host.querySelectorAll('.studio-status'))status.remove();
     let picked;
     const rooms=document.createElement('div');
     const roof=createRoof({scene:host,rooms,people,drawPerson,hud:{tick(){},pick(id){picked=id}},onFrame(){}});
@@ -72,8 +75,25 @@ try{
       roof.update({latest:{state:'asking'},lastAgent:'codex',attention:{agent:'codex'}});await wait();
       const bubble=agent.querySelector('.roof-bubble');bubble.click();
       return [locked,working,!bubble.hidden,picked];
-    }finally{roof.dispose();host.remove();}
+    }finally{window.fixture=roof;}
   })()`);
   assert.deepEqual(transitions,[true,true,true,'codex']);
+  const motionShot=async name=>fs.writeFile('docs/studio-concepts/'+name+'.png',Buffer.from((await cdp('Page.captureScreenshot',{clip:{x:0,y:0,width:1200,height:400,scale:1}})).data,'base64'));
+  const reached=key=>until(()=>ev('!!document.querySelector("#motionFixture [data-station='+key+']")'),14000);
+  await ev('fixture.update({active:{mode:"codex",agent:"codex",step:0},agents:{claude:false}})');
+  await reached('leftDesk');await motionShot('roof-work');
+  await reached('back');await delay(280);await motionShot('roof-crossing');
+  await reached('rightBed');await motionShot('roof-rest');
+  await ev('fixture.update({active:{mode:"claude",agent:"claude",step:0}})');
+  await reached('rightDesk');
+  const catSample=()=>ev('(()=>{const b=motionFixture.querySelector(".roof-cat").parentNode;return [parseFloat(b.style.left),b.dataset.facing]})()');
+  for(const direction of ['left','right']){
+    await until(async()=>{
+      const [x]=await catSample();await delay(120);
+      const [y,facing]=await catSample();
+      return facing===direction&&(direction==='left'?y<x:y>x);
+    },32000);
+  }
+  await ev('fixture.dispose();motionFixture.remove()');
   assert.deepEqual(browser.errors,[]);
 }finally{browser?.close();stop(server?.child);}

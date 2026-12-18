@@ -1,15 +1,25 @@
-import {interpret,drawCat,drawBubble} from './studio-life.js';
+import {interpret,drawBubble} from './studio-life.js';
 import {createStudioAudio} from './studio-audio.js';
 
 const art=new Image();
 art.src=new URL('./rooftop.png',import.meta.url).href;
 export const loadRoof=()=>art.decode();
 
-// Coordinates in the 2172 x 724 panorama. Keep the two paths on opposite sides of the desks.
-const stations={
-  codex:{desk:[739,514],free:[652,512],seat:[940,630],bed:[297,604],front:[694,534]},
-  claude:{desk:[1444,517],free:[1536,517],seat:[1240,630],bed:[626,667],front:[1490,540]}
-};
+import {advance,destination,floors} from './roof-navigation.js';
+import {robot,tabby} from './roof-sprites.js';
+
+// Trace the visible front faces from the same panorama. Depth uses feet, not
+// sprite centers. Only objects between the camera and a character cover it.
+const masks=[
+  ['lampLeft',409,'781,352 824,288 842,291 869,336 831,350 815,320 793,352 817,413 801,413'],
+  ['lampRight',409,'1335,333 1368,289 1388,291 1426,351 1400,414 1384,414 1412,350 1386,317 1376,345'],
+  ['monitors',412,'754,415 870,388 881,305 1017,328 1017,397 1060,342 1120,337 1162,385 1162,330 1290,301 1290,388 1310,347 1363,356 1358,399 1444,415 1424,520 1112,590 764,523'],
+  ['desk',410,'754,415 1108,481 1444,415 1444,430 1427,435 1427,515 1110,590 768,518 768,435 754,432'],
+  ['table',663,'389,612 407,600 448,592 450,577 477,577 478,599 520,606 533,616 533,647 514,658 455,666 406,655 389,640'],
+  ['rail',715,'325,619 380,644 440,686 464,702 834,629 889,644 886,724 325,724'],
+  ['gardenTable',411,'956,439 979,385 1040,395 1045,369 1091,350 1120,386 1182,384 1198,423 1219,442 1180,506 999,510'],
+  ['gardenRail',715,'350,520 515,579 892,724 350,724']
+];
 const node=(parent,type,cls)=>{
   const el=document.createElement(type);el.className=cls;parent.append(el);return el;
 };
@@ -22,7 +32,7 @@ function button(parent,label,fn){
   return b;
 }
 
-export function createRoof({scene,rooms,hud,people,drawPerson,now=()=>new Date(),onFrame}){
+export function createRoof({scene,rooms,hud,people,now=()=>new Date(),onFrame}){
   const world=node(scene,'div','roof-world');
   const effects=node(world,'canvas','roof-effects');
   effects.width=1086;effects.height=362;
@@ -41,6 +51,20 @@ export function createRoof({scene,rooms,hud,people,drawPerson,now=()=>new Date()
     bubble.onclick=canvas.onclick=()=>hud.pick(id);
     return {id,el,canvas,bubble,path:[],walking:false};
   });
+  const layers=masks.map(([name,depth,points])=>{
+    const layer=node(world,'div','roof-layer');
+    layer.dataset.object=name;layer.style.zIndex=depth;
+    layer.style.clipPath='polygon('+points.split(' ').map(pair=>{
+      const [x,y]=pair.split(',');return x/21.72+'% '+y/7.24+'%';
+    }).join(',')+')';
+    const coords=points.split(' ').map(pair=>pair.split(',').map(Number));
+    const left=Math.min(...coords.map(p=>p[0])),right=Math.max(...coords.map(p=>p[0]));
+    const top=Math.min(...coords.map(p=>p[1]));
+    return (room,movers)=>{
+      layer.hidden=room!==name.startsWith('garden')||!movers.some(a=>
+        a.y<depth&&a.y>top&&a.x+90>left&&a.x-90<right);
+    };
+  });
   const controls=node(rooms,'div','roof-options');
   let garden=false;
   const visit=button(controls,'Conservatory unlocks at 20 completed tasks',()=>switchRoom(!garden));
@@ -50,7 +74,7 @@ export function createRoof({scene,rooms,hud,people,drawPerson,now=()=>new Date()
     visit.textContent=open?'Office':visit.disabled?'Garden · 20':'Garden';
     visit.title=visit.disabled?'Conservatory unlocks at 20 completed tasks':open?'Return to office':'Visit conservatory';
     plants.hidden=chairs.hidden=open;
-    for(const a of actors)a.x=null;
+
   }
   const audio=createStudioAudio({visible:()=>!document.hidden&&scene.offsetParent!==null,onChange:syncSound});
   const sound=button(controls,'Toggle Studio sound',()=>{audio.set('muted',!audio.settings.muted);syncSound();});
@@ -61,7 +85,7 @@ export function createRoof({scene,rooms,hud,people,drawPerson,now=()=>new Date()
   const plants=button(controls,'Toggle desk plants',()=>{plant=!plant;decorate();});
   const chairs=button(controls,'Change chair upholstery',()=>{chair=(chair+1)%3;decorate();});
   const furniture=[[827,420,116,87],[1268,420,116,87]].map(([x,y,w,h])=>{
-    const seat=node(world,'div','roof-seat');place(seat,x,y);
+    const seat=node(world,'div','roof-seat');seat.style.zIndex=548;place(seat,x,y);
     seat.style.width=w/21.72+'%';seat.style.height=h/7.24+'%';
     seat.style.backgroundSize=2172/w*100+'% '+724/h*100+'%';
     seat.style.backgroundPosition=x/(2172-w)*100+'% '+y/(724-h)*100+'%';
@@ -87,9 +111,10 @@ export function createRoof({scene,rooms,hud,people,drawPerson,now=()=>new Date()
     if(document.fullscreenElement===scene)await document.exitFullscreen();
     document.querySelector('#questBook').click();
   });
+  const petState={id:'cat'};
   let catX=579,catY=584;
   const cat=spot('Pet the cat',catX,catY,108,78,()=>{petUntil=performance.now()+2800;audio.play('purr');});
-  const fur=node(cat,'canvas','roof-cat');
+  petState.canvas=node(cat,'canvas','roof-cat');
   spot('Codex laptop',950,375,105,76,()=>hud.pick('codex')).classList.add('garden-only');
   spot('Claude Code laptop',1126,375,100,76,()=>hud.pick('claude')).classList.add('garden-only');
   spot('Fountain lighting',995,112,195,176,()=>lights.click()).classList.add('garden-only');
@@ -120,12 +145,12 @@ export function createRoof({scene,rooms,hud,people,drawPerson,now=()=>new Date()
     if(garden){
       g.fillStyle='#bbfffbcc';
       for(let i=0;i<18;i++)g.fillRect(1038+i*6,209+(t*.13+i*29)%42,2,5);
-      for(const a of actors)if(intent.agents[a.id].working)g.fillRect(a.id==='codex'?994:1148,404,25,5);
+      for(const a of actors)if(a.working&&!a.walking)g.fillRect(a.id==='codex'?994:1148,404,25,5);
       return;
     }
     for(const [i,a] of actors.entries()){
       const x=i?1220:950,y=363;
-      if(intent.agents[a.id].working){
+      if(a.working&&!a.walking){
         g.fillStyle=i?'#ff94c6':'#83ffcb';
         for(let j=0;j<7;j++){
           const h=8+Math.round(12*(1+Math.sin(j+t/180)));
@@ -153,49 +178,42 @@ export function createRoof({scene,rooms,hud,people,drawPerson,now=()=>new Date()
     onFrame();
     if(!document.hidden&&scene.offsetParent!==null){
       if(t-hudTime>=1000){hud.tick();intent=interpret(input);hudTime=t;}
-      paint(frame);
+
       trophy.hidden=!document.querySelector('.quest-mode');
       for(const a of actors){
         const state=intent.agents[a.id];
         const idleTime=(t-arrival+(a.id==='claude'?25000:0))%65000;
         const takingBreak=!still&&state.place==='free'&&idleTime>50000;
         const goal=takingBreak?'break':state.place;
-        let [x,y]=stations[a.id][goal]||stations[a.id].free;
-        if(takingBreak)[x,y]=a.id==='codex'?[461,428]:[1725,441];
+        const target=destination(a.id,goal);
+        advance(a,floors[+garden],target,Math.min(t-last,100),[...actors,petState],still);
         a.el.classList.toggle('roof-idle',state.place==='free');
-        if(garden&&goal==='bed'){x=a.id==='codex'?580:1600;y=475;}
-        if(a.goal!==goal){
-          a.path=[];
-          if(!garden&&a.goal&&goal==='bed'&&a.id==='claude')a.path.push([1290,610],[929,672]);
-          if(!garden&&a.goal==='bed'&&a.id==='claude')a.path.push([929,672],[1290,610]);
-          a.path.push([x,y]);a.goal=goal;
-        }
-        if(still||a.x==null){a.x=x;a.y=y;a.path=[];}
-        if(a.path.length){
-          const [tx,ty]=a.path[0],dx=tx-a.x,dy=ty-a.y,d=Math.hypot(dx,dy);
-          const step=Math.min(1,Math.min(t-last,150)*.34/(d||1));
-          a.x+=dx*step;a.y+=dy*step;if(step===1||!d)a.path.shift();
-        }
-        place(a.el,a.x,a.y);a.walking=!!a.path.length;a.working=state.working;
-        const pose=a.walking?'stand':state.attention?'wave':goal==='bed'?'sleep':goal==='seat'||state.working?'sit':'stand';
-        drawPerson(a.canvas,a.id,frame,a.walking,state.working&&!a.walking,pose);
+        a.el.dataset.station=a.at;
+        a.el.style.zIndex=Math.round(a.y);
+        place(a.el,a.x,a.y);
+        a.working=state.working&&a.at===target&&!a.walking;
+        const pose=a.walking||a.at!==target?'stand':state.attention?'wave':goal==='bed'?'sleep':goal==='seat'||a.working?'sit':'stand';
+        if(pose==='sleep'&&!garden)place(a.el,a.x,a.y+26);
+        robot(a,frame,pose);
         a.bubble.hidden=!state.bubble;
         if(state.bubble)drawBubble(a.bubble,state.bubble,Math.floor(frame/350)%2);
       }
-      const pet=t<petUntil,cycle=frame%30000;
-      const pose=pet?'pet':cycle<13000?'sleep':cycle<17000||cycle>26000?'walk':'sit';
-      if(!pet){
-        const f=Math.min(1,Math.max(0,(cycle-13000)/4000), (30000-cycle)/4000);
-        catX=garden?1170-370*f:579-290*f;
-        catY=garden?555:584+12*f;
-        place(cat,catX,catY);
-        fur.style.transform=cycle>26000?'scaleX(-1)':'';
-      }
-      drawCat(fur,pose,Math.floor(frame/170));
+      const pet=t<petUntil,cycle=still?0:(t-arrival)%30000;
+      const goal=cycle>=13000&&cycle<25500?'catEnd':'catHome';
+      if(!pet||petState.floor!==floors[+garden])
+        advance(petState,floors[+garden],goal,Math.min(t-last,100),actors,still);
+      const pose=pet?'pet':petState.walking?'walk':goal==='catHome'?'sleep':'sit';
+      for(const sync of layers)sync(garden,[...actors,petState]);
+      paint(frame);
+      catX=petState.x-54;catY=petState.y-78;
+      cat.style.zIndex=Math.round(petState.y);
+      cat.dataset.facing=petState.left?'left':'right';
+      place(cat,catX,catY);
+      tabby(petState,frame,pose);
       if(pet){g.fillStyle='#ff89a1';g.font='bold 42px monospace';g.fillText('♥',catX+45,catY-5);}
       audio.step(actors,{pose});last=t;
     }
-    timer=setTimeout(tick,still||document.hidden?500:65);
+    timer=setTimeout(tick,still||document.hidden?500:40);
   }
   tick();
   return {
@@ -216,7 +234,7 @@ export function createRoof({scene,rooms,hud,people,drawPerson,now=()=>new Date()
     },
     dispose(){
       clearTimeout(timer);resize.disconnect();audio.dispose();
-      for(const a of actors){a.el.classList.remove('roof-idle');a.bubble.remove();a.canvas.onclick=null;scene.append(a.el);}
+      for(const a of actors){a.el.classList.remove('roof-idle');delete a.el.dataset.station;a.bubble.remove();a.canvas.onclick=null;scene.append(a.el);}
       world.remove();controls.remove();
     }
   };
