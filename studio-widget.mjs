@@ -23,14 +23,14 @@ if(process.argv.includes('--background')) {
   const page=assets.get('/studio-widget.html');
   const template=page.data.toString().replace('__STUDIO_INSTANCE__',instance);
   page.data=Buffer.from(template.replace('__STUDIO_LAN__',''));
-  const allowed=new Set(['studio-widget.html','studio-sprites.js','studio-widget.js','studio-widget.css','style.css','studio.js','studio3d.js','studio-life.js','studio-hud.js','studio-limits.js','agent-context.js','markdown.js','studio-room.js','studio-rest-room.js','studio-lounge.js','studio-ambient.js','studio-wings.js','studio-audio.js','studio-controls.js','studio-helpers.js','studio.png','three.module.js','three.core.js','routes.js','studio-running.js','studio-project.js','icon.svg'].map(x=>'/'+x));
+  const allowed=new Set(['studio-widget.html','studio-sprites.js','studio-widget.js','studio-widget.css','style.css','studio.js','studio3d.js','studio-life.js','studio-hud.js','studio-limits.js','agent-context.js','markdown.js','review-findings.js','studio-room.js','studio-rest-room.js','studio-lounge.js','studio-ambient.js','studio-wings.js','studio-audio.js','studio-controls.js','studio-helpers.js','studio.png','three.module.js','three.core.js','routes.js','studio-running.js','studio-project.js','icon.svg'].map(x=>'/'+x));
   const ids=['codex','claude'];
   allowed.add('/studio-widget-restart.js');
   allowed.add('/agent-quotas.js');
   // Two sources: the browser Relay that started this viewer, and the desktop app while it advertises itself
   // (Settings → "Send status to PhoneBox" there; studio-state.mjs). Only the real viewer reads the shared file; a
   // test copy on another port reads one only when RELAY_STUDIO_ADVERTISE names it.
-  const advertiseFile=process.env.RELAY_STUDIO_ADVERTISE||(port===4318?DEFAULT_ADVERTISE_FILE:null);
+  const advertiseFile=process.env.RELAY_STUDIO_DESKTOP==='1'?null:process.env.RELAY_STUDIO_ADVERTISE||(port===4318?DEFAULT_ADVERTISE_FILE:null);
   const failure=status=>Object.assign(Error(status===404?'Project not found':'Waiting for Relay'),{status});
   let desktopSeen=null;// {boot, url, at}: the desktop app this viewer last read
   const browserRelay=projectCache(async project=>{
@@ -122,6 +122,7 @@ if(process.argv.includes('--background')) {
   // relinquish the port and launch the current viewer code, including its asset snapshot.
   let replacing=false;
   function restartViewer(boot){
+    if(process.env.RELAY_STUDIO_DESKTOP==='1')return;
     if(replacing)return;
     replacing=true;
     const env={...process.env};
@@ -134,6 +135,7 @@ if(process.argv.includes('--background')) {
     if(lanServer){lanServer.close();lanServer.closeAllConnections();}
   }
   async function watchRelay(){
+    if(process.env.RELAY_STUDIO_DESKTOP==='1')return;
     if(replacing)return;
     try{
       const r=await fetch(relay+'/api/studio-instance',{signal:AbortSignal.timeout(2500)});

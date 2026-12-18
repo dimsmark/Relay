@@ -4,7 +4,9 @@ An opt-in, local experiment to reduce repeated agent reports without replacing t
 
 ## First trial scope
 
-Only fresh, single-agent **Codex** or **Claude Code** tasks with **Full access** qualify. Read-only, Project edits, imported Claude sessions, saved Codex threads, side questions and multi-agent workflows keep their existing behavior. Do not increase a task's permissions just to use this trial. Restricted-mode retrieval needs a dedicated scoped tool before those modes can participate.
+Fresh turns in single-agent **Codex**, **Claude Code**, and **Work together** tasks with **Full access** qualify. Read-only, Project edits, imported Claude sessions, saved Codex threads, side questions and other multi-agent workflows keep their existing behavior. Do not increase a task's permissions just to use this trial. Restricted-mode retrieval needs a dedicated scoped tool before those modes can participate.
+
+Work together retains the complete current task lineage, including earlier attempts, plans, peer findings and queued directions. Each concurrent turn owns a separate archive; one agent finishing cannot remove the other's snapshot. This does not yet reduce reports accumulated within a single long task. Codex's separate session-reuse option already supports Work together; when it is enabled, saved context takes precedence over this trial.
 
 Eligible prompts retain every non-withdrawn user message verbatim, in chronological order, with message IDs and pointers to the preceding message. They also retain the last six completed non-user messages, partial work labelled by status, and all messages in the current task. Withdrawn/skipped directions remain labelled in the archive and are excluded from active instructions. Existing goal, follow-up, project-rule, accepted-decision and to-do briefing remains in place. This is a protected source ledger, not an automatically inferred list of active decisions.
 
@@ -24,4 +26,4 @@ Usage diagnostics shows applied trial calls, the difference from the ordinary pr
 
 Compare representative completed tasks with the trial on/off, keeping model, permissions and session-reuse settings fixed. Record missed constraints, incorrect acceptance/permission inferences, repeated investigation, unnecessary retrieval and user corrections alongside tokens, retries and outcome. Disable the toggle to return future turns to ordinary prompts. Already running turns finish with the snapshot they started with.
 
-Automated tests verify prompt preservation, archive recovery, pagination, opt-out, scope gates, overflow fallback, measurement and cleanup without provider calls. They cannot establish model recall, zero context rot or production savings. Native session reuse and semantic task-state summaries remain separate future experiments.
+Automated tests verify prompt preservation, archive recovery, pagination, opt-out, scope gates, overflow fallback, measurement and cleanup without provider calls. They cannot establish model recall, zero context rot or production savings. [Claude collaboration session reuse](CLAUDE-THREADS.md) is a separate opt-in experiment and takes precedence for Claude. Semantic task-state summaries remain future work.

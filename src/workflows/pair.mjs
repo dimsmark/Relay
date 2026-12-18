@@ -945,7 +945,7 @@ async function laneTurn(store, job, {session, stage, index, lineage, decisions, 
   const directions = inbox.map(m => m.text);
   const attached = [...new Map([...(job.attachments || []), ...inbox.flatMap(m => m.attachments || [])].map(a => [a.path, a])).values()];
   const images = (await Promise.all(attached.filter(a => a.kind === 'image').map(a => absoluteAttachment(session.folder, a.path).catch(() => null)))).filter(Boolean);
-  const promptWith = extra => buildPrompt(agent, history, true, edits, job.mode, instruction, {decisions, notes, profile, note: [extra, note].filter(Boolean).join('\n'), goal: job.text, directions, attachments: attached, questions});
+  const promptWith = extra => buildPrompt(agent, history, true, edits, job.mode, instruction, {continuity:store.continuity?.(job.session,root),decisions, notes, profile, note: [extra, note].filter(Boolean).join('\n'), goal: job.text, directions, attachments: attached, questions});
   const prompt = stage.role === 'cross-review' ? null : promptWith('');
   const id = store.startAgent(job.session, agent, job.mode, edits, rates, access, stage.stage, job.id ?? null, index);
   const pending = inbox.filter(m => !m.delivered);

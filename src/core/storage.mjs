@@ -1,3 +1,5 @@
+import {capture,continuityStore} from './continuity.mjs';
+import {cleanModelOptions} from '../../public/model-options.js';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,7 +79,7 @@ export function openStore(directory, defaultFolder) {
     // provider ('reported') or was filled in from the configuration ('configured').
     addColumns('messages',{activity:'INTEGER',configured:'TEXT',model_source:'TEXT',usage_partial:'INTEGER DEFAULT 0'});
     // Whether this run's provider stream reports child agents (1), does not (0), or it predates tracking (NULL).
-    addColumns('messages',{child_tracking:'INTEGER'});
+    addColumns('messages',{continuity:'TEXT',child_tracking:'INTEGER'});
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS message_submission ON messages(submission) WHERE submission IS NOT NULL');
     // Every change to a message records when it happened, so the app can fetch only what changed.
     db.exec(`CREATE TRIGGER IF NOT EXISTS messages_touch_insert AFTER INSERT ON messages WHEN NEW.updated IS NULL
@@ -184,6 +186,20 @@ export function openStore(directory, defaultFolder) {
       (SELECT parent FROM side_chats c WHERE c.id=s.id) AS side_parent
     FROM sessions s WHERE project_id=? AND archived=? ORDER BY updated DESC`).all(projectId,+!!archived);
   const session = id => db.prepare('SELECT * FROM sessions WHERE id=?').get(id);
+  const cardFields=`SELECT t.id,t.session,s.title,s.project_id AS project,t.mode,t.state,
+    substr(t.text,1,110) AS summary,t.finished FROM tasks t JOIN sessions s ON s.id=t.session`;
+  function questBoard(projectId){
+    const cards=db.prepare(cardFields+` WHERE s.archived=0 AND
+      (t.state IN ('running','queued') OR (t.state IN ('asking','paused','blocked','waiting_limit')
+       AND t.id=(SELECT max(id) FROM tasks WHERE session=t.session AND side=0)))
+      ORDER BY t.id`).all();
+    const progress=db.prepare("SELECT count(*) total,count(*) FILTER(WHERE status='done') done FROM session_todos WHERE session=? AND archived=0");
+    for(const card of cards)if(card.state==='running')Object.assign(card,progress.get(card.session));
+    const {completed}=db.prepare("SELECT count(*) completed FROM tasks t JOIN sessions s ON s.id=t.session WHERE s.project_id=? AND t.state='done'").get(projectId);
+    return {cards,completed};
+  }
+  const questHistory=(projectId,before)=>db.prepare(cardFields+
+    " WHERE s.project_id=? AND t.state='done' AND t.id<? ORDER BY t.id DESC LIMIT 50").all(projectId,before);
   db.exec(`CREATE TABLE IF NOT EXISTS claude_sessions (
     session TEXT PRIMARY KEY REFERENCES sessions(id), source_id TEXT NOT NULL, source_folder TEXT NOT NULL,
     archive TEXT NOT NULL, native_id TEXT UNIQUE NOT NULL, ready INTEGER NOT NULL DEFAULT 0,
@@ -218,7 +234,7 @@ export function openStore(directory, defaultFolder) {
     db.exec('BEGIN IMMEDIATE');
     try {
       if(!claudeSession(id)?.ready)throw new Error('Claude did not confirm its saved session.');
-      db.prepare("UPDATE messages SET state='done',text=?,detail=NULL,finished=? WHERE id=? AND session=?").run(text,Date.now(),message,id);
+      db.prepare("UPDATE messages SET state='done',text=?,detail=NULL,continuity=?,finished=? WHERE id=? AND session=?").run(text,capture(text),Date.now(),message,id);
       closeChildren(message);
       // The cursor is this turn's own message: everything before it was in the prompt, and anything
       // that arrived while the turn ran has a higher id, so it stays pending for Claude's next turn.
@@ -256,7 +272,8 @@ export function openStore(directory, defaultFolder) {
   // The app's view (/api/session → agentThreads): null when the agent never had a thread in this session.
   function agentThreads(sessionId){
     const view=r=>r?{active:!!r.thread,turns:r.turns,contextTokens:r.context_tokens??null,updated:r.updated,lastReset:r.last_reset||null}:null;
-    return {codex:view(agentThread(sessionId,'codex'))};
+    const claude=view(agentThread(sessionId,'claude'));
+    return {codex:view(agentThread(sessionId,'codex')),...(claude?{claude}:{})};
   }
   // With since (a server timestamp), only messages added or changed from then on.
   const messageColumns='id,author,text,state,detail,created,finished,mode,edits,access,stage,task,step,attempt,files,checks,attachments,delivered,receipt,version,model,input,read,write,output,reported,estimated,activity,configured,model_source,child_tracking,(submission LIKE \'answers:%\') AS answers';
@@ -332,7 +349,7 @@ export function openStore(directory, defaultFolder) {
     if(side)checkSide(sessionId,mode,access,attached);
     if(team!=null)team=cleanTeam(team);
     // A skipped setup (nothing filled in) saves nothing, so the project's last real team still fills in the next one.
-    if(team&&!team.codex.model&&!team.codex.roles&&!team.claude.model&&!team.claude.roles&&!team.both.roles)team=null;
+    if(team&&!team.codex.model&&!team.codex.roles&&!team.claude.model&&!team.claude.roles&&!team.both.roles&&!team.codex.options?.effort&&!team.codex.options?.speed&&!team.claude.options?.effort&&!team.claude.options?.speed)team=null;
     db.exec('BEGIN IMMEDIATE');
     try{const result=insertNew({requestKey,projectId,sessionId,text,mode,access,settings,attachments,side,attached,team});db.exec('COMMIT');return result;}
     catch(e){db.exec('ROLLBACK');throw e;}
@@ -472,16 +489,19 @@ export function openStore(directory, defaultFolder) {
       const key='recover:'+t.id;
       const now=Date.now();
       // The session's current Team setup models apply; an explicit "Retry with model" choice overrides them.
-      let settings=JSON.stringify(withTeamModels(json(t.settings,{}),sessionTeam(t.session))),changed=null;
+      const recoveredSettings=withTeamModels(json(t.settings,{}),sessionTeam(t.session));
+      // A user can raise the total allowance before Retry; the root's spent count is retained.
+      if(t.mode==='collaborate')recoveredSettings.collaborationRepairs=settings().collaborationRepairs??recoveredSettings.collaborationRepairs??2;
+      let recoveredJSON=JSON.stringify(recoveredSettings),changed=null;
       if(model!=null){
         if(typeof model!=='string')throw Object.assign(new Error('Enter a model name.'),{status:400});
         const runs=override?.step===start?override.agent:route(t.mode)[start];
         const keyName={claude:'claudeModel',codex:'codexModel'}[runs];
         if(!keyName)throw Object.assign(new Error('This step’s agent has no model setting.'),{status:400});
-        const copy=json(settings,{});
-        if((copy[keyName]??'')!==model){copy[keyName]=model;settings=JSON.stringify(copy);changed={agent:runs,model};}
+        const copy=json(recoveredJSON,{});
+        if((copy[keyName]??'')!==model){copy[keyName]=model;copy[runs+'Options']={effort:'',speed:'standard'};recoveredJSON=JSON.stringify(copy);changed={agent:runs,model};}
       }
-      const row=insertTask.run(key,t.session,t.text,t.mode,t.access,settings,now,t.root??t.id,t.id,kind,start,override&&JSON.stringify(override),attachmentJSON(t.attachments));
+      const row=insertTask.run(key,t.session,t.text,t.mode,t.access,recoveredJSON,now,t.root??t.id,t.id,kind,start,override&&JSON.stringify(override),attachmentJSON(t.attachments));
       db.prepare('UPDATE sessions SET updated=?,archived=0 WHERE id=?').run(now,t.session);
       return {task:Number(row.lastInsertRowid),session:t.session,step:start,...(changed?{model:changed}:{})};
     }
@@ -852,8 +872,8 @@ export function openStore(directory, defaultFolder) {
       if(typeof value!=='string'||value.length>180||!/^([a-zA-Z0-9][a-zA-Z0-9_./:\[\]-]*)?$/.test(value.trim()))throw bad('Enter a valid model name for '+label+', or leave it empty for the Settings default.');
       return value.trim();
     };
-    return {codex:{model:model(input.codex?.model,'Codex'),roles:text(input.codex?.roles,'Codex’s roles')},
-      claude:{model:model(input.claude?.model,'Claude Code'),roles:text(input.claude?.roles,'Claude Code’s roles')},
+    return {codex:{model:model(input.codex?.model,'Codex'),roles:text(input.codex?.roles,'Codex’s roles'),...(input.codex?.options?{options:cleanModelOptions(input.codex.options)}:{})},
+      claude:{model:model(input.claude?.model,'Claude Code'),roles:text(input.claude?.roles,'Claude Code’s roles'),...(input.claude?.options?{options:cleanModelOptions(input.claude.options)}:{})},
       both:{roles:text(input.both?.roles,'Shared roles')}};
   }
   const teamRow=row=>row?{...json(row.data,{}),updated:row.updated}:null;
@@ -864,8 +884,8 @@ export function openStore(directory, defaultFolder) {
   // settingsModels keeps the Settings models the task started with, so clearing a session's model returns to them.
   function withTeamModels(settings,team){
     if(!team)return settings;
-    const base=settings.settingsModels??{codexModel:settings.codexModel,claudeModel:settings.claudeModel};
-    return {...settings,settingsModels:base,codexModel:team.codex?.model||base.codexModel,claudeModel:team.claude?.model||base.claudeModel};
+    const base=settings.settingsModels??{codexModel:settings.codexModel,claudeModel:settings.claudeModel,codexOptions:settings.codexOptions,claudeOptions:settings.claudeOptions};
+    return {...settings,settingsModels:base,codexModel:team.codex?.model||base.codexModel,claudeModel:team.claude?.model||base.claudeModel,codexOptions:team.codex?.options??base.codexOptions,claudeOptions:team.claude?.options??base.claudeOptions};
   }
   // Inside the caller's transaction, or on its own.
   function writeTeam(sessionId,projectId,team){
@@ -886,7 +906,7 @@ export function openStore(directory, defaultFolder) {
     try{
       const saved=writeTeam(sessionId,projectId,team);
       db.exec('COMMIT');
-      const changed=['codex','claude'].filter(a=>(previous?.[a]?.model||'')!==team[a].model);
+      const changed=['codex','claude'].filter(a=>(previous?.[a]?.model||'')!==team[a].model||JSON.stringify(previous?.[a]?.options??{})!==JSON.stringify(team[a].options??{}));
       return {team:saved,changed};
     }catch(e){db.exec('ROLLBACK');throw e;}
   }
@@ -1119,11 +1139,11 @@ export function openStore(directory, defaultFolder) {
   const todos=todoStore(db);
   // Tasks waiting for a slot in any project (an application update waits for these too).
   extras.queuedCount=()=>db.prepare("SELECT count(*) n FROM tasks WHERE state='queued'").get().n;
-  return {...extras,...todos,...diagnosticsStore(db),collaborationWork,saveCollaborationWork,continueCollaboration,pairWork,savePairWork,pairWorkFor,relayNote,savePermission,permission,permissionsFor,settings, projects, project, createProject, get defaultProject(){return defaultProject;}, renameProject, deleteProject, renameSession, sessions, session, messages, tasks, task, begin, startAgent, recordUsage, analytics,
+  return {continuity:continuityStore(db),...extras,...todos,...diagnosticsStore(db),collaborationWork,saveCollaborationWork,continueCollaboration,pairWork,savePairWork,pairWorkFor,relayNote,savePermission,permission,permissionsFor,settings, projects, project, createProject, get defaultProject(){return defaultProject;}, renameProject, deleteProject, renameSession, sessions, session, messages, tasks, task, begin, startAgent, recordUsage, analytics,
     claudeSession,claudeAttachment,attachClaude,claudeStarted,finishClaude,agentThread,saveAgentThread,resetAgentThread,agentThreads,
     phonePairing,rememberPhoneAddress,rememberPhoneSession,providerLimits,setProviderLimit,wakeAgent,messagePage,messageControls,
     enqueue,askDirection,enqueueRecovery,recoveryPoint,claimNext,waiting,cancelQueued,holdTask,limitWaits,autoResume,stopWaiting,runningChildren,
-    questionsFor,questionRounds,openQuestions,askQuestions,saveQuestionDraft,answerQuestions,
+    questBoard,questHistory,questionsFor,questionRounds,openQuestions,askQuestions,saveQuestionDraft,answerQuestions,
     decisions,addDecision,updateDecision,removeDecision,lineage,skipStage,addDirection,deliverDirections,claimDirections,editDirection,withdrawDirection,pendingDirections,attachmentInUse,
     beginSnapshot,saveSnapshot,saveCoverage,snapshotOf,snapshotChain,snapshotSummary,markUndone,unfinishedSnapshots,pruneSnapshots,
     sessionTeam,lastTeam,saveSessionTeam,sessionFamily,quietSessions,archiveSession,deleteSession,
@@ -1141,6 +1161,6 @@ export function openStore(directory, defaultFolder) {
     evidence: (id,{files,checks}) => db.prepare('UPDATE messages SET files=?,checks=? WHERE id=?').run(files?.length?JSON.stringify(files):null,checks?.length?JSON.stringify(checks):null,id),
     // Previous completed output for a step in the same task lineage (used to brief a retry).
     lastAttempt: (taskId,step) => db.prepare('SELECT m.id,m.author,m.text,m.state,m.detail FROM messages m JOIN tasks t ON t.id=m.task WHERE coalesce(t.root,t.id)=(SELECT coalesce(root,id) FROM tasks WHERE id=?) AND m.step=? AND m.task<>? AND m.state<>? ORDER BY m.id DESC LIMIT 1').get(taskId,step,taskId,'skipped'),
-    finish: (id,state,text,detail) => {db.prepare('UPDATE messages SET state=?,text=?,detail=?,finished=? WHERE id=?').run(state,text,detail,Date.now(),id);todos.syncTodos(id,text);closeChildren(id);},
+    finish: (id,state,text,detail) => {db.prepare('UPDATE messages SET state=?,text=?,detail=?,continuity=?,finished=? WHERE id=?').run(state,text,detail,state==='done'?capture(text):null,Date.now(),id);todos.syncTodos(id,text);closeChildren(id);},
     close: () => db.close()};
 }

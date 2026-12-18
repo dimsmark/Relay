@@ -6,14 +6,15 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const self=fileURLToPath(import.meta.url);
-export const trialPolicy='protected-history-v1';
-export const trialEligible=({enabled,mode,access,thread,continuation,side})=>enabled===true&&['codex','claude'].includes(mode)&&access==='full'&&!thread&&!continuation&&!side;
+export const trialPolicy='protected-history-v2';
+export const trialEligible=({enabled,mode,access,thread,continuation,side})=>enabled===true&&['codex','claude','collaborate'].includes(mode)&&access==='full'&&!thread&&!continuation&&!side;
 const record=m=>({id:m.id,author:m.author,text:m.text||'',state:m.state,stage:m.stage??null,task:m.task??null,created:m.created??null,
   attachments:m.attachments||[],files:m.files||[],checks:m.checks||[]});
 
-export function selectContext(messages, task) {
+export function selectContext(messages, task, lineage=[]) {
+  const protectedIds=new Set(lineage.map(m=>m.id));
   const recent=new Set(messages.filter(m=>m.author!=='user'&&m.state==='done').slice(-6).map(m=>m.id));
-  const keep=m=>m.author==='user'||recent.has(m.id)||(task!=null&&m.task===task)||m.state!=='done';
+  const keep=m=>m.author==='user'||recent.has(m.id)||protectedIds.has(m.id)||(task!=null&&m.task===task)||m.state!=='done';
   const working=messages.flatMap((m,i)=>keep(m)?[{...m,contextPrevious:messages[i-1]?.id??null}]:[]);
   return {working,omitted:messages.filter(m=>!keep(m)).map(m=>m.id)};
 }

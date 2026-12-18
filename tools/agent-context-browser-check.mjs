@@ -133,6 +133,8 @@ try{
   await click('#sheetClose');
   await ev('document.querySelector("#scene").scrollIntoView({block:"center"})');
   await click('.actor[data-agent=codex] .tag');
+  // Chat focus keeps the Studio shallow; its popup is scrollable, so reveal the control first.
+  await ev('document.querySelector(".studio-offline [data-reset-context]").scrollIntoView({block:"center"})');
   check('mobile Studio context fits and is unobstructed',await ev('(()=>{const p=document.querySelector(".studio-offline"),r=p.getBoundingClientRect(),b=p.querySelector("[data-reset-context]"),br=b.getBoundingClientRect();return !p.hidden&&r.x>=0&&r.right<=innerWidth+1&&p.scrollWidth<=p.clientWidth+1&&document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)===b})()'));
   await fs.writeFile(path.join(out,'studio-mobile.png'),Buffer.from((await cdp('Page.captureScreenshot')).data,'base64'));
   if(actualThreadSeeded){

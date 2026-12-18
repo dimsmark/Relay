@@ -199,7 +199,7 @@ function renderCard(work,{step=6,state='blocked',decisionText=decision.text}={})
     permissionSummary:()=>null,stateLabels:{blocked:'Blocked',error:'Failed',stopped:'Stopped'},
     recoveryPoint:()=>({step,stage:routes.pair.stages[step],message:{detail:'specific failure reason'}}),
     verificationEvidence:()=>({files:[],checks:[]}),failedStates:['error','blocked','interrupted','stopped'],waitShort:()=>'',resetSeen:new Set(),
-    teamSummary:empty,snapFor:()=>null,permissionsHTML:empty,openRequest:()=>null,agentContext:()=>null,agentContextHTML:empty,
+    teamSummary:empty,snapFor:()=>null,permissionsHTML:empty,openRequest:()=>null,agentContext:()=>null,agentContextsHTML:empty,
     ids:['claude','codex'],continuedSession:()=>false,splitDetail:s=>[s],modelRetryHTML:()=>'<button data-with-model>Retry with model</button>',
     verdictHTML:empty,verificationHTML:empty,rememberSideLogs:noop,accessLabels:{},taskModelsHTML:empty,
     healthHTML:empty,briefHTML:empty,decisionHTML:empty,changesRow:empty,syncSheetButtons:noop,recoveryBusy:false

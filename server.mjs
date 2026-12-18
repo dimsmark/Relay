@@ -1,3 +1,5 @@
+import {modelCatalog} from './src/agents/model-catalog.mjs';
+import {cleanModelOptions} from './public/model-options.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,6 +9,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import {configureAgentPaths, agentInventory, validateAgentPath, checkAgent} from './src/agents/agent-setup.mjs';
 import {agentGuide,checkTools} from './src/agents/agent-onboarding.mjs';
 import {openDesktopState} from './src/platform/desktop-state.mjs';
+import {startDesktopStudio} from './src/platform/desktop-studio.mjs';
 import {createAgentLauncher} from './src/agents/agent-launcher.mjs';
 import { openStore } from './src/core/storage.mjs';
 import { loadAssets } from './src/core/assets.mjs';
@@ -432,6 +435,7 @@ async function snapshot(project,remote=false) {
   return {app:'Relay', appProfile:remote?'phone':desktopHost?'desktop':'browser', capabilities:{phone:remote,native:desktopHost&&!remote,managePhone:!remote}, token, boot, update:changed.length?{files:changed.slice(0,12),count:changed.length}:null, project,projects:store.projects(),settings:currentSettings(), sessions:store.sessions(project.id).map(withClaude),busyElsewhere:others.length>0,
     elsewhere:elsewhere?{project:elsewhere.project,name:elsewhere.name,session:elsewhere.session}:null,
     // Every running task in other projects, how many may run at once, and the restart hold.
+    quests:remote?null:{...store.questBoard(project.id),approvals:permissions.pending().map(r=>r.task)},
     running:others,slots:{limit:taskSlots(),used:queue.running.length,concurrency:concurrencySetting(currentSettings()),dailyLimit:dailyLimitSet(currentSettings())},
     hold:startsHeld(),appUpdate:remote?null:appUpdate?.summary()??null,blockers:runningList(),sides,sideSlots:sideSlots(),accountQuotas:accountQuotas.view(),
     // Whether a new task in this project would start right away (the claim has the final say).
@@ -557,6 +561,11 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':data.length,'Content-Disposition':'attachment; filename="relay-studio-page.json"'});
       res.end(data);return;
     }
+    if(req.method==='GET' && name==='/api/models')return send(200,await modelCatalog(url.searchParams.get('agent')));
+    if(!remote&&req.method==='GET'&&name==='/api/quest-history'){
+      const project=selectedProject(url.searchParams.get('project'));
+      return send(200,store.questHistory(project.id,Number(url.searchParams.get('before'))||Number.MAX_SAFE_INTEGER));
+    }
     if(req.method==='GET' && name==='/api/state') return send(200,await snapshot(url.searchParams.has('project')?selectedProject(url.searchParams.get('project')):store.defaultProject,remote));
     // A local preview only: no external recipient, credentials, subscription or background push.
     // With no project given it uses the default project, like /api/state; an unknown project is a 404.
@@ -599,7 +608,7 @@ const server=http.createServer(async(req,res)=>{
       const limits=store.providerLimits();
       // A task waiting for a usage limit carries whether that reset has arrived (the notice on the task bar).
       const tasks=store.tasks(id).map(t=>t.state==='waiting_limit'?{...t,waitStatus:waitStatus(t.wait,limits,now)}:t);
-      return send(200,{archived:!!store.session(id).archived,claude:claudeInfo(id),team:store.sessionTeam(id),todos:store.sessionTodos(id),agentThreads:store.agentThreads(id),messages:history?.messages||store.messages(id,since,paged?from:0),...(history?{history:{hasOlder:history.hasOlder,before:history.before}}:{}),...(paged?{controls:store.messageControls(id,since)}:{}),tasks,snapshots:store.snapshotSummary(id),questions:store.questionsFor(id),children:store.childRuns(id),pairWork:store.pairWorkFor(id).map(pairView),
+      return send(200,{archived:!!store.session(id).archived,claude:claudeInfo(id),team:store.sessionTeam(id),todos:store.sessionTodos(id),continuity:store.continuity(id).slice(0,30),agentThreads:store.agentThreads(id),messages:history?.messages||store.messages(id,since,paged?from:0),...(history?{history:{hasOlder:history.hasOlder,before:history.before}}:{}),...(paged?{controls:store.messageControls(id,since)}:{}),tasks,snapshots:store.snapshotSummary(id),questions:store.questionsFor(id),children:store.childRuns(id),pairWork:store.pairWorkFor(id).map(pairView),
         // This conversation's permission requests (pending and answered), oldest first; each names its message.
         permissions:store.permissionsFor(id).map(r=>publicRecord(permissions.pending(p=>p.id===r.id)[0]||r)),now,partial:since>0});
     }
@@ -1028,9 +1037,9 @@ const server=http.createServer(async(req,res)=>{
     if(name==='/api/agent-context/reset'){
       // Reset agent context: the agent's next turn in this session starts a fresh thread with the full conversation.
       const project=selectedProject(data.project);
-      if(data.agent!=='codex')throw issue(400,'Only Codex keeps a saved session that can be reset.');
+      if(!['codex','claude'].includes(data.agent))throw issue(400,'Choose Codex or Claude context to reset.');
       const id=projectSession(typeof data.session==='string'?data.session:'',project).id;
-      return send(200,{agentThreads:store.resetAgentThread(id,'codex','reset')});
+      return send(200,{agentThreads:store.resetAgentThread(id,data.agent,'reset')});
     }
     if(name==='/api/limit-alert'){
       selectedProject(data.project);
@@ -1144,8 +1153,9 @@ const server=http.createServer(async(req,res)=>{
       const autoResume=data.autoResume===undefined?prior.autoResume===true:data.autoResume===true;
       // Codex thread resume (docs/AGENT-THREADS.md): experimental, off unless the user turns it on.
       const codexThreadResume=data.codexThreadResume===undefined?prior.codexThreadResume===true:data.codexThreadResume===true;
+      const claudeThreadResume=data.claudeThreadResume===undefined?prior.claudeThreadResume===true:data.claudeThreadResume===true;
       const compactContextTrial=data.compactContextTrial===undefined?prior.compactContextTrial===true:data.compactContextTrial===true;
-      store.saveSettings({...prior,codexModel,claudeModel,rates,discussionRounds,collaborationRepairs,limits,alerts,idleMinutes,commandMinutes,askQuestions,concurrency,autoResume,codexThreadResume,compactContextTrial});
+      store.saveSettings({...prior,codexModel,claudeModel,codexOptions:cleanModelOptions(data.codexOptions??prior.codexOptions),claudeOptions:cleanModelOptions(data.claudeOptions??prior.claudeOptions),rates,discussionRounds,collaborationRepairs,limits,alerts,idleMinutes,commandMinutes,askQuestions,concurrency,autoResume,codexThreadResume,claudeThreadResume,compactContextTrial});
       try{limitResets();}catch(error){console.error('Limit resets:',error.message);}
       // A higher limit (or a removed daily limit) may let queued tasks start now.
       dispatch();return send(200,{ok:true});
@@ -1312,6 +1322,10 @@ server.listen(port,'127.0.0.1',()=>{
       busy:()=>({running:queue.running.length,queued:store.queuedCount()}),
       hold:{set:value=>{updateHold=value;if(!startsHeld()){try{limitResets();}catch{}dispatch();}}}});
     appUpdate.start();
+  }
+  if(desktopHost){
+    const stopStudio=startDesktopStudio({root,dataDir:process.env.RELAY_DATA_DIR,projects:store.projects().map(p=>p.folder),port,boot});
+    process.once('exit',stopStudio);
   }
   if(!desktopHost && (port===4317 || process.env.STUDIO_WIDGET_PORT)){
     const widget=spawn(process.execPath,[path.join(root,'studio-widget.mjs')],{

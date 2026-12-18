@@ -26,6 +26,8 @@ try{
   const geometry=()=>ev(`(()=>{const rect=s=>{const r=document.querySelector(s).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom};};return {feed:rect('.feedwrap'),center:rect('#studio .center'),composer:rect('#composer'),stage:rect('#stage'),scene:rect('#scene'),sheet:rect('#sheet'),scroll:document.documentElement.scrollWidth,viewport:innerWidth};})()`);
   await size(1920,1080);
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`
+    // Exercise Chat focus here. The board has its own geometry checks in chat-order-browser-check.
+    localStorage.setItem('relay.board','off');
     const realFetch=window.fetch;window.fetch=async(...args)=>{const r=await realFetch(...args);if(String(args[0]).includes('/api/state')&&r.ok){const d=await r.json();d.accountQuotas={codex:{updatedAt:Date.now(),limits:[{label:'Weekly',usedPercent:27,resetAt:Date.now()+86400000}]},claude:{updatedAt:Date.now(),limits:[{label:'5-hour',usedPercent:46,resetAt:Date.now()+3600000},{label:'Weekly',usedPercent:63,resetAt:Date.now()+86400000}]}};return new Response(JSON.stringify(d),{headers:r.headers});}return r;};
   `});
   await navigate();await click('#newsClose');await click('#navToggle');await click('#panelToggle');

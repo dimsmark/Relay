@@ -3,6 +3,8 @@
 // Remote images are not fetched until the reader asks (options.loaded holds the URLs they allowed),
 // so a crafted image link cannot send data anywhere just by being displayed.
 
+import {reviewFindings,parseReviewFindings} from './review-findings.js';
+
 export const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const fence=/^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]{0,30})\s*$/;
@@ -96,12 +98,26 @@ export function markdown(source, project, options={}){
       flush();const code=[];i++;
       while(i<lines.length&&!(lines[i].trim().startsWith(open[1][0].repeat(3))&&fence.test(lines[i])))code.push(lines[i++]);
       i++;
+      if(open[2]==='relay-continuity'){
+        html.push('<details class="todo-update"><summary>Task continuity report</summary><pre><code>'+code.join('\n')+'</code></pre></details>');
+        continue;
+      }
       if(open[2]==='relay-todos'){
         try{
           const value=JSON.parse(decode(code.join('\n')));
           if(Array.isArray(value.items)&&value.items.length&&value.items.every(item=>item&&typeof item.text==='string'&&['pending','in_progress','done','blocked'].includes(item.status))){
             const labels={pending:'To do',in_progress:'In progress',done:'Done',blocked:'Blocked'};
             html.push('<details class="todo-update"><summary>Updated session checklist</summary><ul>'+value.items.map(item=>'<li>'+esc(item.text)+' <small>('+labels[item.status]+')</small></li>').join('')+'</ul></details>');continue;
+          }
+        }catch{}
+      }
+      if(open[2]==='relay-review'){
+        try{
+          const result=reviewFindings(JSON.parse(decode(code.join('\n'))));
+          if(!result.error){
+            html.push(result.findings.length?'<div class="review-findings">'+result.findings.map(f=>'<p><strong>'+esc(f.kind==='suggestion'?'Suggestion: ':'Blocking finding: ')+render(esc(f.issue))+'</strong></p>'+
+              ['evidence','impact','fix','check'].filter(k=>f[k]).map(k=>'<p><strong>'+({evidence:'Evidence',impact:'Impact',fix:'Fix',check:'Verification'}[k])+':</strong> '+render(esc(f[k]))+'</p>').join('')).join('')+'</div>':'<p>No blocking findings.</p>');
+            continue;
           }
         }catch{}
       }
@@ -145,6 +161,13 @@ export function markdown(source, project, options={}){
 
 // First meaningful line, for collapsed summaries.
 export function summary(text,limit=140){
+  if(/^\s*(?:`{3,}|~{3,})relay-review\s*\r?\n/.test(String(text||''))){
+    const review=parseReviewFindings(text);
+    if(!review.error&&!review.missing){
+      const label=review.findings[0]?.issue||'No blocking findings';
+      return label.length>limit?label.slice(0,limit-1)+'…':label;
+    }
+  }
   // Prefer body text over headings (a brief starts with "## Goal").
   const lines=String(text||'').split('\n');
   const clean=l=>l.replace(/^[#>*\-\s]+/,'').replace(/\*\*/g,'').trim();

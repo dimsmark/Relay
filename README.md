@@ -2,13 +2,13 @@
 
 **Codex and Claude Code, working together in one local workspace.**
 
-Give your agents a goal, follow their progress, and steer the work from a shared conversation. Relay brings your projects, agent activity, references, and decisions together—with a living pixel-art Studio around them.
+Give your agents a goal and steer their work from a shared conversation. The Quest Board shows which projects need your input, what's running, and what's queued. Watch Codex and Claude Code move between workstations in the pixel-art Studio as they work.
 
 **[Download for Windows](https://github.com/dimsmark/Relay/releases/latest)** · [Get started](#get-started) · [Feature tour](#feature-tour) · [Run from source](#run-from-source) · [Contributing](#development)
 
-![Relay's Studio surrounding a shared conversation with Codex and Claude Code](assets/readme/studio.png)
+![Relay's Quest Board with three task columns below the Studio and a question from Codex on the right](assets/readme/quest-board.png)
 
-*Real Relay interface with staged demo conversations. Quotas and update versions shown below are examples, not live account readings.*
+*Screenshots use staged tasks, conversations, quotas, and update versions.*
 
 ## Get started
 
@@ -36,7 +36,25 @@ For a first look, choose **Read only** and try:
 
 ## Feature tour
 
+### Follow work across projects
+
+The **Quest Board** opens by default in desktop windows at least 1150 pixels wide. Use the menus above the Studio to switch projects or sessions. Leave **All projects** selected to keep an eye on background work, or choose **This project** to narrow the board.
+
+| Column | What you can do |
+| --- | --- |
+| **Needs you** | Open a question or permission request, or see why a task is waiting. |
+| **Running** | Select a task to open its conversation and follow the agent in the Studio. |
+| **Up next** | Check queued work or use **+ To-do** to save a reminder for the current session. Reminders stay on this device and never start an agent. |
+
+Open **History** to revisit completed tasks in the selected project. A star, moon, and crown appear in the Studio after 1, 5, and 20 completed tasks respectively.
+
+Drag the vertical divider to resize chat. Pin **Task details** to dock it above the conversation while keeping the composer visible. For a wider conversation, select **Chat focus**. Select **Quest Board** in the top bar to return. Narrower windows use the conversation layout.
+
 ### More space for the conversation
+
+Messages run from oldest to newest in the timeline, chat bubbles, and each side-by-side column. Scroll up to read earlier messages. Select **Jump to latest** to return to the bottom and follow new replies.
+
+![Studio focus with connected rooms framing a shared conversation](assets/readme/studio.png)
 
 **Chat focus** uses the available conversation width and keeps the Studio shallow above it. Drag the divider (or use its arrow keys) to adjust the room height. **Studio focus** restores the immersive connected rooms. Your focus and chat-height preferences are saved.
 
@@ -60,6 +78,8 @@ Pin **Task details** beside the conversation to keep progress visible. The sessi
 ![Pinned Task details with a session checklist and a clicked item inserted into the prompt](assets/readme/task-details.png)
 
 ### Know when your agents can work
+
+A **zZ** badge appears when a recent quota reading for the agent's model reaches 80% used. Open **Agent details** to check the exact usage and reset time.
 
 The compact agent row shows the most-used reported quota window. Expand **Agent details** for all available windows, percentages used, reset times, and reading freshness. Idle agents rest when a fresh, applicable limit is exhausted; agents doing work stay awake. Missing or stale readings are labeled rather than treated as confirmed availability.
 

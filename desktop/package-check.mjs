@@ -20,11 +20,10 @@ assert.ok(files.has('app/desktop/notices/rust-dependencies.json'),'Dependency so
 assert.deepEqual([...files].sort(),[...manifest.files.map(f=>f.path),'manifest.json'].sort());
 for(const item of manifest.files){
   assert.ok(!/(?:^|\/)(?:\.relay|relay-attachments|test|checks|docs|node_modules|\.git)(?:\/|$)/.test(item.path),item.path);
-  assert.ok(!/^app\/(?:integrations\/dots\/|(?:dots-export|studio-widget)\.mjs)/.test(item.path),'Excluded desktop dependency: '+item.path);
+  assert.ok(!/^app\/(?:integrations\/dots\/|dots-export\.mjs)/.test(item.path),'Excluded desktop dependency: '+item.path);
   assert.notEqual(item.path,'app/src/content/dots-export.mjs','Browser-only Dots exporter must not ship');
   // PhoneBox: only the opt-in status feed and the importable page ship; the page builder and its source stay out.
   if(item.path.startsWith('app/integrations/'))assert.ok(['app/integrations/phonebox/push.mjs','app/integrations/phonebox/feed.mjs','app/integrations/phonebox/relay-studio-page.json'].includes(item.path),'Excluded desktop dependency: '+item.path);
-  assert.ok(!item.path.startsWith('app/public/studio-widget'),'Standalone viewer must not ship: '+item.path);
   const bytes=await fs.readFile(path.join(resources,item.path));
   assert.equal(bytes.length,item.bytes,item.path);
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.path);

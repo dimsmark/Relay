@@ -1,3 +1,5 @@
+import {briefing} from '../core/continuity.mjs';
+import {cleanModelOptions} from '../../public/model-options.js';
 import {todoInstruction} from '../workflows/session-todos.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -268,6 +270,7 @@ export function buildPrompt(agent, messages, handoff, edits, mode, stageInstruct
     'Be concise by default. Progress updates should be one or two sentences with a new finding, blocker or meaningful milestone. Final replies should lead with the outcome, then essential changes, verification and unresolved issues. Skip repeated plans, chronological recaps, embellishment and empty sections. Handoffs carry new decisions, constraints, evidence and next action; a passing review can be short. Expand when the user asks or correctness needs detail. Do not shorten code, omit requirements or weaken verification to meet a length target.',
     edits ? 'Make project changes only when requested by the user.' : 'This turn is read-only. Give your answer in chat.',
     stageInstruction || (handoff ? stageInstructionFor(agent, mode) : 'Answer the latest user request in light of this conversation.'),
+    ...(extras.continuity ? briefing(extras.continuity) : []),
     ...(extras.todos ? [todoInstruction(extras.todos)] : []),
     ...(extras.work ? ['Entries from another agent may carry "filesChanged" and "commandsRun": Relay recorded these from that agent’s tool calls. Inspect those files before relying on or repeating the work.'] : []),
     ...(extras.questions ? [questionInstruction(extras.questions)] : []),
@@ -388,7 +391,8 @@ export const commandTools=process.platform==='win32'?'Bash,PowerShell':'Bash';
 // without it, commands stay unavailable as before. Reads and edits outside the folder stay refused by --restricted.
 // Codex thread resume (agent-threads.mjs): `persist` saves the thread instead of --ephemeral; `thread` continues
 // that saved thread with `exec … resume <id>`. Sandbox and config options belong to `exec`, so they come first.
-export function launchArgs(agent, access, model, images=[], continuation=null, {windowsSandbox=codexWindowsSandbox(), permission=null, thread=null, persist=false}={}) {
+export function launchArgs(agent, access, model, images=[], continuation=null, {windowsSandbox=codexWindowsSandbox(), permission=null, thread=null, persist=false, modelOptions={}}={}) {
+  const {effort,speed}=cleanModelOptions(modelOptions);
   if(!['full','project','read'].includes(access))throw new Error('Unknown agent access mode.');
   if(agent==='codex'){
     if(thread!=null&&!/^[0-9a-f-]{8,64}$/i.test(thread))throw new Error('Invalid Codex thread ID.');
@@ -399,16 +403,19 @@ export function launchArgs(agent, access, model, images=[], continuation=null, {
     // Full access keeps the user's config (and so its Windows sandbox) and needs no sandbox anyway.
     const keepSandbox=limited&&windowsSandbox&&/^[A-Za-z0-9_-]+$/.test(windowsSandbox)?['-c','windows.sandbox="'+windowsSandbox+'"']:[];
     const modelArgs=model||defaultCodexModel?['--model',model||defaultCodexModel]:[];
-    const common=['--json',...(persist||thread?[]:['--ephemeral']),...(limited?['--ignore-user-config']:[]),
+    const common=[...(effort?['-c','model_reasoning_effort='+JSON.stringify(effort)]:[]),...(speed?['-c','service_tier='+JSON.stringify(speed==='fast'?'fast':'default')]:[]),'--json',...(persist||thread?[]:['--ephemeral']),...(limited?['--ignore-user-config']:[]),
       '--skip-git-repo-check','-c','approval_policy="never"',...keepSandbox,'--sandbox',sandbox];
     if(thread)return ['exec',...common,'resume',thread,...attach,...modelArgs,'-'];
     return ['exec',...attach,...modelArgs,...common,'-'];
   }
-  const base=['-p','--verbose','--output-format','stream-json'];
+  const base=['-p','--verbose','--output-format','stream-json',...(effort?['--effort',effort]:[]),...(speed?['--settings',JSON.stringify({fastMode:speed==='fast'})]:[])];
   if(continuation){
     base.push('--resume',continuation.ready?continuation.native_id:continuation.archive);
     if(!continuation.ready)base.push('--fork-session','--session-id',continuation.native_id);
-  }else base.push('--no-session-persistence');
+  }else if(thread){
+    if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(thread))throw new Error('Invalid Claude session ID.');
+    base.push('--resume',thread);
+  }else if(!persist)base.push('--no-session-persistence');
   if(model)base.push('--model',model);
   if(access==='full')return [...base,'--permission-mode','bypassPermissions'];
   const ask=!!permission&&access==='project';
@@ -609,19 +616,19 @@ export function agentEnvironment(source=process.env, platform=process.platform) 
   return env;
 }
 
-// `thread` (Codex only, when thread resume is on): {id} continues that saved thread, {id:null} starts a saved
-// one. onThread receives the thread ID Codex reports. A rejection carries `beforeWork` when the CLI exited
+// `thread`: {id} continues a saved native session, {id:null} starts a saved one.
+// onThread receives its confirmed ID. A rejection carries `beforeWork` when the Codex CLI exited
 // before reporting a thread or any item, i.e. nothing of the turn can have run (a resume of a missing thread).
-function runProcess({agent, model, folder, prompt, access, images=[], continuation=null, thread=null, onThread, onSession, timeouts=timeoutsFrom(), onUpdate, onUsage, onEvidence, onActivity, onChildren, signal, grant=null}) {
+function runProcess({agent, model, modelOptions={}, folder, prompt, access, images=[], continuation=null, thread=null, onThread, onSession, timeouts=timeoutsFrom(), onUpdate, onUsage, onEvidence, onActivity, onChildren, signal, grant=null}) {
   return new Promise((resolve, reject) => {
     const bin = command(agent);
     if (!bin) return reject(Object.assign(new Error(agent + ' CLI was not found. Check Settings → Agent setup.'), {beforeWork: true}));
-    const threadArgs = agent==='codex'&&thread ? {thread: thread.id||null, persist: true} : {};
+    const threadArgs = thread ? {thread: thread.id||null, persist: true} : {};
     // Only the grant is passed, so the Codex Windows sandbox default (codexWindowsSandbox) still applies.
-    const args = [...bin.args, ...launchArgs(agent,access,model,agent==='codex'?images:[],continuation,{permission:grant,...threadArgs})];
+    const args = [...bin.args, ...launchArgs(agent,access,model,agent==='codex'?images:[],continuation,{permission:grant,modelOptions,...threadArgs})];
     const child = spawn(bin.file, args, {cwd: folder, env: agentEnvironment(), shell: false, windowsHide: true, stdio: 'pipe'});
     const parser = createParser(agent,{prompting:!!grant});
-    const readUsage=invocationMeter(agent,{resumed:!!continuation});
+    const readUsage=invocationMeter(agent,{resumed:!!continuation||!!thread?.id});
     let asking = false, worked = false;
     let diagnostic = '', timedOut = null, evidenceKey = '', lastEvent = Date.now(), sessionError=null, confirmedSession=false;
     const kill = () => {
@@ -661,6 +668,12 @@ function runProcess({agent, model, folder, prompt, access, images=[], continuati
           onSession?.(e.session_id);confirmedSession=true;
         }catch(error){sessionError=error;kill();return;}
       }
+      if(agent==='claude'&&thread&&e.type==='system'&&e.subtype==='init'){
+        try{
+          if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(e.session_id||'')||(thread.id&&thread.id!==e.session_id))throw new Error('Claude returned an unexpected session ID.');
+          worked=true;onThread?.(e.session_id);confirmedSession=true;
+        }catch(error){sessionError=error;kill();return;}
+      }
       const usage = readUsage(e);
       if (usage) onUsage(agent==='codex' && !usage.model ? {...usage,model:model||defaultCodexModel,assumed:true} : usage);
       const {phase, activity, children} = parser.feed(e);
@@ -689,7 +702,7 @@ function runProcess({agent, model, folder, prompt, access, images=[], continuati
         const raw = String(providerError || diagnostic.trim() || parser.state.limit?.reason || agent + ' exited without a response.').slice(-1800);
         return reject(Object.assign(new Error(explainError(agent, raw)), {providerLimit: parser.state.limit || providerLimit({message: raw})}));
       }
-      if(continuation&&!confirmedSession)return reject(new Error('Claude did not confirm its saved session. Relay will not start a replacement conversation.'));
+      if((continuation||agent==='claude'&&thread)&&!confirmedSession)return reject(new Error('Claude did not confirm its saved session. Relay will not start a replacement conversation.'));
       resolve(answer);
     });
   });

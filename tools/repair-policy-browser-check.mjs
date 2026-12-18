@@ -1,0 +1,52 @@
+// Disposable acceptance against staged app resources; no live data or providers.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+import {prepareRuntime,startServer,openBrowser,stop,until} from './relay-check-runtime.mjs';
+const runtime=await prepareRuntime('relay-repair-ui-');
+const packaged=path.resolve('desktop/resources/app');
+await fs.cp(packaged,runtime.root,{recursive:true});
+const out=path.resolve('desktop/evidence/repair-policy');
+await fs.mkdir(out,{recursive:true});
+const results=[];let server,browser;
+const check=(name,value)=>{assert.ok(value,name);results.push(name);console.log('PASS '+name);};
+try{
+  const data=path.join(runtime.scratch,'data');
+  const {openStore}=await import(pathToFileURL(path.join(runtime.root,'src/core/storage.mjs')));
+  const db=openStore(data,runtime.root),project=db.defaultProject.id;
+  const task=db.enqueue({text:'Review save behaviour',requestKey:'demo',projectId:project,mode:'collaborate',access:'full',settings:db.settings()});
+  db.claimNext();
+  const message=db.startAgent(task.session,'codex','collaborate',false,null,'read','Peer review',task.task,3);
+  db.finish(message,'done','```relay-review\n'+JSON.stringify({findings:[{kind:'defect',issue:'Save fails when the destination is missing',evidence:'`src/save.js` returns before writing the file',impact:'The requested document is lost after closing',fix:'Create the destination before writing',check:'Save into a new folder, then reopen the document'}]})+'\n```\n## Verdict\nChanges needed',null);
+  db.noteTask(task.task,'Automatic repair limit reached (2/2) for this original task and its continuations. Retry and answers do not reset the budget.');
+  db.finishTask(task.task,'blocked');db.close();
+  server=await startServer(runtime.root,data);browser=await openBrowser(runtime.scratch);
+  const {cdp,ev}=browser;
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1920,height:1080,deviceScaleFactor:1,mobile:false});
+  await cdp('Page.navigate',{url:server.base+'/?project='+project+'&session='+task.session});
+  await until(()=>ev('!!document.querySelector(".review-findings")'));
+  await ev('document.querySelector("#teamSetup")?.close()');
+  check('blocking findings render as readable content',await ev('document.querySelector(".review-findings").textContent.includes("Blocking finding: Save fails")'));
+  check('evidence and verification remain visible',await ev('document.querySelector(".review-findings").textContent.includes("Verification:")&&document.querySelector(".review-findings").textContent.includes("src/save.js")'));
+  check('raw protocol JSON is not displayed',await ev('!document.querySelector(".review-findings").textContent.includes("\\\"findings\\\"")'));
+  check('deliverable summary uses the finding',await ev('!document.querySelector("#deliverables").textContent.includes("relay-review")'));
+  await ev('document.querySelector(".review-findings").scrollIntoView({block:"center"})');
+  await fs.writeFile(path.join(out,'findings-1080p.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await ev('document.querySelector(".settingsBtn").click()');
+  check('settings explain task-wide budget',await ev('document.querySelector("#collaborationRepairs").parentElement.textContent.includes("including retries and answers")'));
+  check('settings explain how to increase exhausted allowance',await ev('document.querySelector("#collaborationRepairs").parentElement.textContent.includes("raise this limit")'));
+  await ev('document.querySelector("#collaborationRepairs").value="3";document.querySelector("#prefs").requestSubmit()');
+  await until(()=>ev('!document.querySelector("#settings").open'));
+  check('updated allowance saves', (await(await fetch(server.base+'/api/state')).json()).settings.collaborationRepairs===3);
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  check('findings fit a phone viewport',await ev('document.documentElement.scrollWidth<=innerWidth'));
+  await ev('document.querySelector(".settingsBtn").click();document.querySelector("#collaborationRepairs").scrollIntoView({block:"center"})');
+  check('budget control fits a phone viewport',await ev('document.documentElement.scrollWidth<=innerWidth'));
+  await fs.writeFile(path.join(out,'settings-phone.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  check('no browser exceptions',browser.errors.length===0);
+}finally{
+  browser?.close();stop(server?.child);
+  await fs.writeFile(path.join(out,'browser-results.json'),JSON.stringify({checks:results.length,results,scratch:runtime.scratch},null,2));
+  console.log(JSON.stringify({checks:results.length,scratch:runtime.scratch}));
+}

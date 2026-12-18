@@ -12,7 +12,7 @@ node studio-widget.mjs
 
 Open **http://127.0.0.1:4318/** on the PC. The viewer reads the source instance on port 4317 and can discover a desktop instance when that app advertises its PhoneBox feed. Its project selector lets you choose the source/project to display.
 
-The viewer is separate from the installed desktop app. Its assets and entry point are deliberately excluded from desktop packaging.
+Relay Desktop 0.2.13 and later also package and start the viewer automatically. The desktop-owned viewer reads that app directly and stops with the app; its Studio display does not require the PhoneBox status-feed switch.
 
 ## PhoneBox status page
 
@@ -27,6 +27,8 @@ For the full 3D viewer, embed `http://127.0.0.1:4318/` using a PhoneBox web-page
 ## Optional Wi-Fi viewer
 
 LAN access is off by default. Enable it for the source viewer by placing `{"enabled":true}` in `.relay/studio-lan.json`, then restart the viewer. You can also set `RELAY_STUDIO_LAN=1` before starting it; `RELAY_STUDIO_LAN=0` explicitly disables it.
+
+Desktop keeps this configuration in `%LOCALAPPDATA%/Relay/studio-lan.json` (or `RELAY_DATA_DIR`). On first launch it imports an existing enabled configuration from a registered project's `.relay/studio-lan.json`, preserving the phone's private URL. Otherwise create the enabled configuration in Desktop's data folder and restart Desktop.
 
 The viewer uses a separate address of the form `http://<private-PC-address>:4319/<key>/`. Its generated key is stored in `studio-lan.json`. Keep that full address private: anyone on your trusted network who has it can see the viewer, including project names in its selector.
 

@@ -25,11 +25,39 @@ test('selection preserves every user instruction, current task work, recent repo
   assert(selected.omitted.includes(4));
 });
 
-test('trial is restricted to explicitly enabled fresh single-agent full-access turns',()=>{
+test('trial is restricted to explicitly enabled fresh supported full-access turns',()=>{
   const base={enabled:true,mode:'codex',access:'full'};
   assert(trialEligible(base));assert(trialEligible({...base,mode:'claude'}));
-  for(const patch of [{enabled:false},{enabled:undefined},{access:'project'},{access:'read'},{mode:'collaborate'},{mode:'pair'},{side:true},{thread:{}},{continuation:{}}])
+  assert(trialEligible({...base,mode:'collaborate'}));
+  for(const patch of [{enabled:false},{enabled:undefined},{access:'project'},{access:'read'},{mode:'pair'},{side:true},{thread:{}},{continuation:{}}])
     assert(!trialEligible({...base,...patch}));
+});
+
+test('recovery retains old task lineage even outside the recent window',()=>{
+  const source=history(),selected=selectContext(source,999,[source[1],source[3]]);
+  assert(selected.working.some(m=>m.id===2));assert(selected.working.some(m=>m.id===4));assert(selected.omitted.includes(6));
+});
+
+test('collaboration archives are independent and preserve plans and partner results through parallel review',async t=>{
+  const f=fixture(t),archives=[],builds=[];let release;
+  const bothStarted=new Promise(resolve=>release=resolve);
+  f.add('Keep the release hold and implement the plan.',{mode:'collaborate'});
+  const adapter=async o=>{
+    assert.match(o.prompt,/Do not publish until asked/);
+    const command=o.prompt.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}}).find(x=>x?.executable);
+    assert(command);const archive=command.args[command.args.indexOf('--archive')+1];archives.push(archive);
+    assert.equal(read({file:archive},'--search','Historical report 0').matches.length,1);
+    const m=f.store.messages(f.session).findLast(m=>m.author===o.agent&&m.state==='running');
+    if(m.step===0)return 'Current protected plan: preserve migration.';
+    assert.match(o.prompt,/Current protected plan/);
+    if(m.step===1)return 'Current protected assignments. [[relay:parallel]]';
+    assert.match(o.prompt,/Current protected assignments/);
+    if(m.step===2){builds.push(archive);if(builds.length===2)release();await bothStarted;assert(builds.every(p=>fs.existsSync(p)));return o.agent+' completed migration';}
+    assert.match(o.prompt,/codex completed migration/);assert.match(o.prompt,/claude completed migration/);return '## Verdict\nPass';
+  };
+  await createQueue(f.store,job=>runTask(f.store,job,{codex:adapter,claude:adapter})).drain();
+  assert.equal(archives.length,6);assert.equal(new Set(archives).size,6);assert(archives.every(p=>!fs.existsSync(p)));
+  assert(f.calls().every(c=>c.contextTrial.applied&&c.historyRetrievals===1));
 });
 
 test('protected prompt keeps long instructions intact and declines overflow instead of truncating',()=>{

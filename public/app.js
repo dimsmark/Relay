@@ -1,4 +1,6 @@
+import './model-picker.js';
 import {quotaHTML, quotaSummaryHTML} from './agent-quotas.js';
+import {createBoard} from './quest-board.js';
 import {diagnosticsHTML} from './usage-diagnostics.js';
 let usageDiagnostics=null;
 import './desktop-state.js';
@@ -105,19 +107,20 @@ let snaps=[], revealAfter=null, childRecords=[], pairRecords=[], permissionRecor
 const permissionBusy=new Set(),permissionErrors=new Map(),permissionSent=new Set();
 let recoveryBusy=false;
 let agentThreads=null,contextOwner='',contextResetting='';
-function agentContext(){
-  if(!id||contextOwner!==id||!agentThreads?.codex)return null;
-  return {thread:agentThreads.codex,session:id,title:currentSession()?.title,
+function agentContext(agent=agentThreads?.codex?'codex':'claude'){
+  if(!id||contextOwner!==id||!agentThreads?.[agent])return null;
+  return {agent,thread:agentThreads[agent],session:id,title:currentSession()?.title,
     busy:tasks.some(t=>t.state==='running')||state?.active?.session===id||(state?.sides||[]).some(s=>s.session===id),
-    resetting:contextResetting===id,enabled:state?.settings?.codexThreadResume===true};
+    resetting:contextResetting===id,enabled:state?.settings?.[agent+'ThreadResume']===true};
 }
+const agentContextsHTML=()=>['codex','claude'].map(agent=>agentContextHTML(agentContext(agent))).join('');
 document.addEventListener('click',async e=>{
   const button=e.target.closest('[data-reset-context]');if(!button||button.disabled)return;
-  const context=agentContext();if(!context||context.session!==button.dataset.resetContext||context.busy||contextResetting)return;
+  const context=agentContext(button.dataset.contextAgent||'codex');if(!context||context.session!==button.dataset.resetContext||context.busy||contextResetting)return;
   const session=id,project=projectId;contextResetting=session;alertMsg();render();
   try{
-    const result=await api('agent-context/reset',{session,agent:'codex'});
-    if(id===session&&projectId===project){agentThreads=result.agentThreads;toast('Codex will start fresh next turn. Your conversation is kept.');}
+    const result=await api('agent-context/reset',{session,agent:context.agent});
+    if(id===session&&projectId===project){agentThreads=result.agentThreads;toast((context.agent==='claude'?'Claude Code':'Codex')+' will start fresh next turn. Your conversation is kept.');}
     await refresh();
   }catch(error){if(id===session&&projectId===project)alertMsg(error.message);}
   finally{contextResetting='';render();}
@@ -125,6 +128,7 @@ document.addEventListener('click',async e=>{
 const opened=new Map(), rendered=new Map();
 // Clicking a character or workstation: jump to that agent's running message, or address them next.
 function pickAgent(agent){
+  if(board.pick(agent))return;
   const message=mergeMessages(controlRecords,records).findLast(m=>m.author===agent&&m.state!=='skipped');
   if(message){reveal(message.id);return;}
   setMode(agent);$('#prompt').focus();
@@ -185,19 +189,19 @@ const replyKey=message=>'relay.reply.'+projectId+'.'+message;
 // New sessions have no server record yet. Keep their team alongside the composer draft.
 const teamDraftKey=()=>'relay.teamDraft.'+projectId;
 const emptyTeam=()=>({codex:{model:'',roles:''},claude:{model:'',roles:''},both:{roles:''}});
-const teamValue=team=>({codex:{model:team?.codex?.model||state?.settings?.codexModel||'gpt-6-astra',roles:team?.codex?.roles||''},claude:{model:team?.claude?.model||state?.settings?.claudeModel||'sonnet',roles:team?.claude?.roles||''},both:{roles:team?.both?.roles||''}});
-let sessionTodos=[],sessionTeam=null,teamContext=null,teamSaving=false,teamOpening=0;
+const teamValue=team=>({codex:{model:team?.codex?.model||state?.settings?.codexModel||'gpt-6-astra',options:team?.codex?.options||state?.settings?.codexOptions||{},roles:team?.codex?.roles||''},claude:{model:team?.claude?.model||state?.settings?.claudeModel||'sonnet',options:team?.claude?.options||state?.settings?.claudeOptions||{},roles:team?.claude?.roles||''},both:{roles:team?.both?.roles||''}});
+let continuityRows=[],sessionTodos=[],sessionTeam=null,teamContext=null,teamSaving=false,teamOpening=0;
 const teamEdits=new Map();
 function newSessionTeam(){
   try{const saved=store.get(teamDraftKey());if(saved!==null)return teamValue(JSON.parse(saved));}catch{}
   return teamValue(state?.lastTeam);
 }
-function teamFields(){return {codex:{model:$('#teamCodexModel').value.trim(),roles:$('#teamCodexRoles').value},claude:{model:$('#teamClaudeModel').value.trim(),roles:$('#teamClaudeRoles').value},both:{roles:$('#teamBothRoles').value}};}
+function teamFields(){return {codex:{model:$('#teamCodexModel').value.trim(),options:$('#teamCodexModel').options,roles:$('#teamCodexRoles').value},claude:{model:$('#teamClaudeModel').value.trim(),options:$('#teamClaudeModel').options,roles:$('#teamClaudeRoles').value},both:{roles:$('#teamBothRoles').value}};}
 function fillTeam(team){
   const value=teamValue(team);
   for(const agent of ['codex','claude']){
     const prefix=agent==='codex'?'#teamCodex':'#teamClaude';
-    $(prefix+'Model').value=value[agent].model;$(prefix+'Roles').value=value[agent].roles;
+    $(prefix+'Model').value=value[agent].model;$(prefix+'Model').options=value[agent].options;$(prefix+'Roles').value=value[agent].roles;
     $(prefix+'Model').placeholder='Settings default: '+(state?.settings?.[agent+'Model']||'agent default');
   }
   $('#teamBothRoles').value=value.both.roles;
@@ -208,8 +212,35 @@ function rememberTeamEdit(){
   if(teamContext.session)teamEdits.set(teamContext.session,value);
   else store.set(teamDraftKey(),JSON.stringify(value));
 }
+let composerTeamSaving=false;
+function syncComposerModels(){
+  if(!state)return;
+  const team=id?teamValue(sessionTeam):newSessionTeam();
+  for(const agent of ['codex','claude']){
+    const el=$('#composer'+(agent==='codex'?'Codex':'Claude')+'Model');
+    el.disabled=pending||composerTeamSaving;
+    if(!el.popup?.matches(':popover-open')){el.value=team[agent].model;el.options=team[agent].options;}
+  }
+}
+for(const agent of ['codex','claude']){
+  const el=$('#composer'+(agent==='codex'?'Codex':'Claude')+'Model');
+  el.addEventListener('change',async()=>{
+    if(composerTeamSaving)return;
+    const session=id,version=sessionVersion,choice={model:el.value,options:el.options};
+    if(!session){const team=newSessionTeam();team[agent]={...team[agent],...choice};store.set(teamDraftKey(),JSON.stringify(team));return;}
+    composerTeamSaving=true;syncComposerModels();
+    try{
+      const fresh=await api('session?id='+encodeURIComponent(session)),team=fresh.team||emptyTeam();
+      team[agent]={...team[agent],...choice};
+      const result=await api('team',{session,...team});
+      if(version===sessionVersion){sessionTeam=result.team;teamEdits.delete(session);}
+      toast(result.applied==='restarted'?'Model settings saved. The affected agent is restarting.':'Model settings saved for the next agent turn.');
+    }catch(error){toast(error.message);}
+    finally{composerTeamSaving=false;syncComposerModels();}
+  });
+}
 function teamControls(disabled){
-  for(const el of all('#teamSetupForm input,#teamSetupForm textarea,#teamSetupSave,#teamSetupSkip'))el.disabled=disabled;
+  for(const el of all('#teamSetupForm input,#teamSetupForm model-picker,#teamSetupForm textarea,#teamSetupSave,#teamSetupSkip'))el.disabled=disabled;
 }
 async function openTeamSetup(){
   if(!state||pending||$('#teamSetup').open)return;
@@ -296,7 +327,7 @@ const fileButton=f=>'<button type="button" class="filelink" data-file="'+esc(f)+
 function setId(value){
   sideChats.reset();mergeResolver.reset();workspaceTools.reset();galleryReview.reset();
   sessionVersion++;id=value;sessionTeam=null;selectedSession=state?.sessions.find(s=>s.id===value)||archivedSessions.find(s=>s.id===value)||null;sessionStorage.setItem(sessionKey(),value);
-  records=[];tasks=[];sessionTodos=[];snaps=[];questionReqs=[];permissionRecords=[];syncedId='';clearTranscript();opened.clear();followNext=true;$('#newTask').checked=false;
+  records=[];tasks=[];continuityRows=[];sessionTodos=[];snaps=[];questionReqs=[];permissionRecords=[];syncedId='';clearTranscript();opened.clear();followNext=true;$('#newTask').checked=false;
   $('#prompt').value=store.get(draftKey())||'';
   attach.load();loadQuotes();
 }
@@ -615,7 +646,7 @@ const resizeStudio=$('#studioResize');
 function studioHeight(value){
   const focus=store.get('relay.studio.focus')==='true';
   const available=$('#studio .center').clientHeight||innerHeight;
-  const min=80,max=Math.max(min,Math.min(600,Math.floor(available*(focus?.55:.30))));
+  const min=80,max=Math.max(min,Math.min(600,Math.floor(available*(focus?.55:$('#quests').hidden?.30:.44))));
   const height=Math.max(min,Math.min(max,Number.isFinite(value)?value:180));
   $('#stage').style.setProperty('--studio-height',height+'px');
   resizeStudio.setAttribute('aria-valuemin',String(min));resizeStudio.setAttribute('aria-valuemax',String(max));resizeStudio.setAttribute('aria-valuenow',String(Math.round(height)));
@@ -623,12 +654,13 @@ function studioHeight(value){
 }
 function restoreStudioHeight(){
   const focus=store.get('relay.studio.focus')==='true';
-  studioHeight(focus?innerHeight*.5:Number(store.get('relay.studio.chatHeight'))||Math.min(160,innerHeight*.14));
+  const boardVisible=!$('#quests').hidden;
+  studioHeight(focus?innerHeight*.5:boardVisible?Number(store.get('relay.boardHeight'))||innerHeight*.32:Number(store.get('relay.studio.chatHeight'))||Math.min(160,innerHeight*.105));
 }
 function saveStudioHeight(value){
   // Resizing is a chat layout preference; immersive Studio keeps its own proportions.
   if(store.get('relay.studio.focus')==='true')setStudioFocus(false);
-  store.set('relay.studio.chatHeight',studioHeight(value));
+  store.set($('#quests').hidden?'relay.studio.chatHeight':'relay.boardHeight',studioHeight(value));
 }
 restoreStudioHeight();
 let studioDrag=null;
@@ -869,7 +901,7 @@ function modelRetryHTML(t,point,kind){
   if(!key)return '';
   const current=t[key]||'',setting=state?.settings?.[key]||'';
   const prefill=setting&&setting!==current?setting:'';
-  return '<span class="switch"><input id="retryModel" list="'+(agent==='codex'?'codexChoices':'claudeChoices')+'" maxlength="180" autocomplete="off" aria-label="Model for '+esc(agentName(agent))+'" placeholder="Model" value="'+esc(prefill)+'" title="'+esc('This task runs '+agentName(agent)+' on '+modelName(agent,current)+(prefill?'; Settings now say '+prefill:'')+'.')+'"><button type="button" class="button" data-recover="'+kind+'" data-with-model>'+(kind==='resume'?'Resume with model':'Retry with model')+'</button></span>';
+  return '<span class="switch"><model-picker id="retryModel" required-model default-label="Choose model" agent="'+agent+'" aria-label="Model for '+esc(agentName(agent))+'" placeholder="Model" value="'+esc(prefill)+'" title="'+esc('This task runs '+agentName(agent)+' on '+modelName(agent,current)+(prefill?'; Settings now say '+prefill:'')+'.')+'"></model-picker><button type="button" class="button" data-recover="'+kind+'" data-with-model>'+(kind==='resume'?'Resume with model':'Retry with model')+'</button></span>';
 }
 function lastAuthor(chain){return chain.messages.findLast(m=>ids.includes(m.author))?.author||'';}
 // Session health: one line saying whether the task is fine, waiting, quiet or stuck, and (expandable)
@@ -1088,7 +1120,7 @@ function taskCard(){
   // which opens over the conversation (see openSheet), so it never takes height from the messages.
   const card=$('#taskcard'),details=$('#taskdetails'),list=chains(),chain=list.find(c=>state?.active&&c.ids.has(state.active.id))||list.at(-1);
   if(id&&!chain&&(state?.sides||[]).some(s=>s.session===id)){card.hidden=false;card.innerHTML='<span class="pill running">Side question running</span><button class="button" data-open-details>Details</button>';rememberSideLogs();details.innerHTML='<h3>Side-question activity</h3>'+todosHTML(false,null);sideActivity();return;}
-  if(!id||!chain){card.hidden=!agentContext();card.innerHTML=agentContext()?'<span>Codex context saved</span><button type="button" class="button" data-open-details>Details</button>':'';card.dataset.key='';details.innerHTML=agentContextHTML(agentContext())||'<p class="muted small">Task activity and session to-dos will appear here.</p>';if(!agentContext()&&sheetView()==='details')closeSheet({restore:false});return;}
+  if(!id||!chain){card.hidden=!agentContext();card.innerHTML=agentContext()?'<span>Agent context saved</span><button type="button" class="button" data-open-details>Details</button>':'';card.dataset.key='';details.innerHTML=agentContextsHTML()||'<p class="muted small">Task activity and session to-dos will appear here.</p>';if(!agentContext()&&sheetView()==='details')closeSheet({restore:false});return;}
   const stages=stageStatus(chain),t=chain.latest;
   const running=state?.active&&chain.ids.has(state.active.id);
   const queued=t.state==='queued';
@@ -1105,7 +1137,7 @@ function taskCard(){
   const next=t.state==='done'&&!running?followUps(chain):[];
   const key=JSON.stringify([sessionTodos,chain.root,list.length,list.map(c=>c.latest.state),label,stages.map(s=>[s.status,s.attempts,s.agent]),position,options,point&&[point.step,point.message?.detail],ev.files.length,ev.checks,next,JSON.stringify(snapFor(chain)),t.note,state?.active?.phase,state?.active?.stepStarted,state?.active?.pausing,line,chain.messages.length,Object.values(state?.agents||{}),JSON.stringify(state?.providerLimits||{}),t.claudeModel,t.codexModel,state?.settings?.claudeModel,state?.settings?.codexModel,state?.settings?.autoResume,JSON.stringify([t.wait,t.waitStatus]),JSON.stringify(state?.active?.lanes||null),JSON.stringify(pairRecords),permissionsHTML(),health.h,health.runs.map(r=>[r.state,r.model.name,r.model.source,r.finished]),health.children.map(c=>[c.id,c.state,c.model,c.label]),Math.floor((Date.now()+skew)/30000),openRequest()?.request]);
   card.hidden=false;
-  const contextKey=JSON.stringify(agentContext());
+  const contextKey=JSON.stringify(['codex','claude'].map(agent=>agentContext(agent)));
   if(card.dataset.key===key&&card.dataset.contextKey===contextKey)return;card.dataset.key=key;card.dataset.contextKey=contextKey;
   const wasOpen=details.querySelector('[data-decision-rec]')?.open,briefOpen=details.querySelector('[data-brief-rec]')?.open,healthOpen=details.querySelector('[data-health]')?.open;
   // A model typed into Retry with model survives the card's periodic redraw.
@@ -1165,7 +1197,7 @@ function taskCard(){
   rememberSideLogs();
   details.innerHTML='<div class="tchead"><span class="pill '+tone+'">'+esc(tone==='choose'?'Choose a direction':label)+'</span><strong>'+esc(routes[chain.mode]?.label||chain.mode)+'</strong><span class="muted">'+esc(accessLabels[chain.access]||'')+'</span>'+taskModelsHTML(chain)+meta+'</div>'+
     '<p class="goal full">'+esc(chain.text)+'</p>'+permissionsHTML()+healthHTML(health,healthOpen)+(line?'<p class="tsummary">'+esc(line)+'</p>':'')+(t.note&&t.state!=='paused'?'<p class="limitnote">'+esc(t.note)+'</p>':'')+'<ol class="strip">'+strip+'</ol>'+(running?'<div class="activityslot" data-activity="task"></div>':'')+'<section id="sideActivity"></section>'+todosHTML(running,chain)+briefHTML(chain)+decisionHTML(chain)+(actions?'<div class="tcactions">'+actions+'</div>':'')+verify+pairHTML(chain,running)+changesRow(chain,running);
-  details.insertAdjacentHTML('beforeend',agentContextHTML(agentContext()));
+  details.insertAdjacentHTML('beforeend',agentContextsHTML());
   if(wasOpen)details.querySelector('[data-decision-rec]')?.setAttribute('open','');
   if(briefOpen)details.querySelector('[data-brief-rec]')?.setAttribute('open','');
   const retryModel=details.querySelector('#retryModel');
@@ -1391,7 +1423,7 @@ function questionCard(force=false){
     const owner=tasks.find(t=>t.id===req.task),current=owner?.[modelKeyOf(req.agent)]||'';
     const list='<ol class="qreview">'+req.questions.map((q,i)=>'<li><span>'+esc(q.text)+'</span><b>'+esc(answerSummary(q,wiz.answers[q.id]))+'</b><button type="button" class="linkbtn" data-q-edit="'+i+'">Edit</button></li>').join('')+'</ol>';
     const model=modelKeyOf(req.agent)?'<div class="qmodel"><label class="check"><input type="checkbox" id="answerUseModel"'+(wiz.useModel?' checked':'')+'>Continue on a different model</label>'+
-      '<input id="answerModel" list="'+(req.agent==='codex'?'codexChoices':'claudeChoices')+'" maxlength="180" autocomplete="off" aria-label="Model to continue on" value="'+esc(wiz.model)+'" placeholder="Model name or alias">'+
+      '<model-picker id="answerModel" required-model default-label="Choose model" agent="'+req.agent+'" aria-label="Model to continue on" value="'+esc(wiz.model)+'" placeholder="Model name or alias"></model-picker>'+
       '<small class="muted">This task runs on '+esc(modelName(req.agent,current))+'. Leave unticked to keep it.</small></div>':'';
     card.innerHTML=head+'<p class="muted small">All answers go to '+esc(who)+' as one message, and it finishes the stage it paused. Answers never change permissions.</p>'+list+model+error+buttons('send','Send answers');
   }else{
@@ -1465,29 +1497,52 @@ $('#questioncard').addEventListener('click',async e=>{
 /* ---------- Conversation ---------- */
 const feed=$('#feed');
 const center=$('#studio .center');
+const board=createBoard({api,store,center,onPhone,openSession,switchProject,
+  answer:()=>openSheet('questions'),feature:task=>{studioSelection.set(projectId,task);sceneState();},
+  focus:setStudioFocus,notify:toast,layout:active=>{if(active)openSide(false,false);restoreStudioHeight();}});
 const columns=$('#agentColumns');
 const timeline={list:$('#timeline'),scroll:feed,jump:$('#jump')};
 const panes={};
 for(const agent of ids){
   const pane=document.createElement('section');
   pane.className='agent-pane';pane.dataset.agent=agent;pane.style.setProperty('--agent',agentColor(agent));
-  pane.innerHTML='<h2>'+dot(agent)+esc(agentName(agent))+'</h2><div class="agent-scroll" tabindex="0" role="region" aria-label="'+esc(agentName(agent))+' conversation"><div class="agent-list" aria-live="polite" aria-relevant="additions"></div><p class="pane-empty">No messages yet.</p></div><button type="button" class="jump" hidden>Jump to latest ↑</button>';
+  pane.innerHTML='<h2>'+dot(agent)+esc(agentName(agent))+'</h2><div class="agent-scroll" tabindex="0" role="region" aria-label="'+esc(agentName(agent))+' conversation"><div class="agent-list" aria-live="polite" aria-relevant="additions"></div><p class="pane-empty">No messages yet.</p></div><button type="button" class="jump" hidden>Jump to latest ↓</button>';
   columns.append(pane);
   panes[agent]={list:pane.querySelector('.agent-list'),scroll:pane.querySelector('.agent-scroll'),jump:pane.querySelector('.jump')};
 }
-for(const {scroll,jump} of [timeline,...Object.values(panes)]){
-  scroll.addEventListener('scroll',()=>{if(scroll.scrollTop<90)jump.hidden=true;},{passive:true});
-  jump.onclick=()=>{scroll.scrollTo({top:0,behavior:reduced.matches?'auto':'smooth'});jump.hidden=true;};
+const chatPanes=[timeline,...Object.values(panes)];
+const nearLatest=scroll=>scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<70;
+function bottom(pane){
+  pane.scroll.scrollTop=pane.scroll.scrollHeight;
+  pane.follow=true;
+  pane.jump.hidden=true;
 }
-const historyButtons=[];
-for(const pane of [timeline,...Object.values(panes)]){
-  const button=document.createElement('button');button.type='button';button.className='button history-older';button.hidden=true;button.textContent='Load older messages';
-  pane.list.after(button);historyButtons.push(button);button.onclick=()=>loadOlder();
-  pane.scroll.addEventListener('scroll',()=>{
-    if(pane.scroll.scrollTop>90&&pane.scroll.scrollTop+pane.scroll.clientHeight>=pane.scroll.scrollHeight-120)loadOlder();
+for(const pane of chatPanes){
+  const {scroll,jump,list}=pane;
+  pane.follow=true;
+  jump.onclick=()=>bottom(pane);
+  const button=document.createElement('button');
+  button.type='button';button.className='button history-older';button.hidden=true;
+  list.before(button);pane.older=button;button.onclick=()=>loadOlder();
+  scroll.addEventListener('scroll',()=>{
+    if(!list.getClientRects().length)return;
+    pane.follow=nearLatest(scroll);
+    jump.hidden=pane.follow;
+    if(!pane.follow&&scroll.scrollTop<90)loadOlder();
   },{passive:true});
+  // Keep the tail visible as images load or a docked panel changes the viewport.
+  const resize=new ResizeObserver(()=>{
+    if(pane.follow&&list.getClientRects().length)bottom(pane);
+  });
+  resize.observe(scroll);resize.observe(list);
 }
-function updateHistoryButtons(){for(const b of historyButtons){b.hidden=!historyMore||historyOwner!==id;b.disabled=historyLoading;b.textContent=historyLoading?'Loading older messages…':'Load older messages';}}
+function updateHistoryButtons(){
+  for(const {older,list} of chatPanes){
+    older.hidden=list.hidden||!historyMore||historyOwner!==id;
+    older.disabled=historyLoading;
+    older.textContent=historyLoading?'Loading older messages…':'Load older messages';
+  }
+}
 async function loadOlder(){
   if(historyLoading||!historyMore||historyOwner!==id)return;
   const wanted=id,version=sessionVersion,before=historyBefore;
@@ -1528,22 +1583,28 @@ const layout=()=>chooseLayout(viewPref(),center.clientWidth,innerWidth,messageHe
 const wideChat=()=>layout().split;
 // Keep the message being read in place when the layout changes. Null means "at the latest".
 function readingAnchor(){
-  const list=center.classList.contains('split-chat')?Object.values(panes):[timeline];
-  const pane=list.find(p=>p.scroll.contains(document.activeElement)&&p.scroll.scrollTop>=90)||list.find(p=>p.scroll.scrollTop>=90);
-  if(!pane)return null;
-  const box=pane.scroll.getBoundingClientRect();
-  for(const el of pane.list.children){const r=el.getBoundingClientRect();if(r.bottom>box.top+4)return {id:Number(el.dataset.id),offset:r.top-box.top};}
-  return null;
+  const anchors=new Map();
+  for(const pane of center.classList.contains('split-chat')?Object.values(panes):[timeline]){
+    if(pane.follow)continue;
+    const box=pane.scroll.getBoundingClientRect();
+    for(const el of pane.list.children){
+      const r=el.getBoundingClientRect();
+      if(r.bottom>box.top+4){anchors.set(pane,{id:Number(el.dataset.id),offset:r.top-box.top});break;}
+    }
+  }
+  return anchors.size?anchors:null;
 }
-function restoreAnchor(anchor){
-  const list=center.classList.contains('split-chat')?Object.values(panes):[timeline];
-  for(const p of list){
-    // Newest first: the first message at or before the anchor is where this list was.
-    const el=anchor&&[...p.list.children].find(x=>Number(x.dataset.id)<=anchor.id);
-    if(!el){p.scroll.scrollTop=0;p.jump.hidden=true;continue;}
+function restoreAnchor(anchors){
+  const split=center.classList.contains('split-chat');
+  for(const p of split?Object.values(panes):[timeline]){
+    // Only share a reading position when moving between single and split layouts.
+    const anchor=anchors?.get(p)??(split?anchors?.get(timeline):anchors?.values().next().value);
+    const el=anchor&&[...p.list.children].find(x=>Number(x.dataset.id)>=anchor.id);
+    if(!el){bottom(p);continue;}
     const box=p.scroll.getBoundingClientRect(),r=el.getBoundingClientRect();
     p.scroll.scrollTop+=r.top-box.top-(Number(el.dataset.id)===anchor.id?anchor.offset:0);
-    p.jump.hidden=p.scroll.scrollTop<90;
+    p.follow=nearLatest(p.scroll);
+    p.jump.hidden=p.follow;
   }
 }
 function relayout(){const anchor=readingAnchor();thread();activityLog();restoreAnchor(anchor);viewMenu();}
@@ -1642,9 +1703,9 @@ function thread(){
   const links=split?handoffs(visible):new Map();
   const previous=new Map(),changed=new Set(),wanted=new Set();
   const activePanes=split?Object.values(panes):[timeline];
-  const following=new Set(activePanes.filter(p=>followNext||p.scroll.scrollTop<90));
+  const following=new Set(activePanes.filter(p=>followNext||p.follow));
   if(split)timeline.jump.hidden=true;
-  for(let index=visible.length-1;index>=0;index--){
+  for(let index=0;index<visible.length;index++){
     const m=visible[index];
     // A message shared by both agents appears in full once; the other column gets a one-line pointer.
     const place=split?placement(m,byId):null;
@@ -1691,7 +1752,7 @@ function thread(){
   for(const [key,entry] of rendered)if(!wanted.has(key)){entry.el.remove();rendered.delete(key);}
   $('#welcome').hidden=!!visible.length;
   for(const pane of activePanes){
-    if(following.has(pane)){if(changed.has(pane)||followNext)pane.scroll.scrollTop=0;pane.jump.hidden=true;}
+    if(following.has(pane)){if(changed.has(pane)||followNext)bottom(pane);}
     else if(changed.has(pane))pane.jump.hidden=false;
   }
   followNext=false;updateHistoryButtons();
@@ -1948,7 +2009,30 @@ $('#deliverables').addEventListener('click',async e=>{
   try{await api('run',{id,text,mode:rev.dataset.reviewer,access:'read',requestKey:'review:'+m.id+':'+rev.dataset.reviewer});followNext=true;await refresh();}
   catch(err){alertMsg(err.message);}finally{rev.disabled=false;}
 });
+function renderContinuity(){
+  const list=$('#continuityList');
+  if(!list)return;
+  const key=JSON.stringify(continuityRows);
+  if(list.dataset.key===key)return;
+  list.dataset.key=key;
+  const issues=continuityRows.filter(r=>r.result==='violated').length;
+  $('#continuityCount').textContent=continuityRows.length?'('+continuityRows.length+(issues?', '+issues+' flagged':'')+')':'';
+  list.innerHTML=continuityRows.map((r,i)=>'<li class="decision"><div class="dtext"><small class="muted">Task #'+r.root+' ? '+esc(r.agent)+' #'+r.message+' ? '+esc(r.key)+(r.previous?' ? updates #'+r.previous:'')+'</small><br><strong>'+esc(r.kind)+' ? '+esc(r.result)+'</strong><br>'+esc(r.text)+
+    (r.source?'<br><small>User #'+r.source+' ?'+esc(r.quote)+'?</small>':'')+
+    (r.related.length?'<br><small>Related to '+esc(r.related.join(', '))+'</small>':'')+
+    (r.evidence?'<br>'+esc(r.evidence):'')+(r.recheck?'<br><strong>'+esc(r.recheck)+'</strong>':'')+
+    '</div><button type="button" class="linkbtn" data-copy-rule="'+i+'">Use as draft</button></li>').join('')||'<li class="empty">No task records yet.</li>';
+  list.onclick=e=>{
+    const button=e.target.closest('[data-copy-rule]');
+    if(!button)return;
+    const input=$('#decisionText');
+    if(input.value.trim()&&!confirm('Replace your unsaved decision draft?'))return;
+    input.value=continuityRows[Number(button.dataset.copyRule)].text;
+    input.focus();
+  };
+}
 function decisions(){
+  renderContinuity();
   const list=state?.decisions;
   $('#decisionCount').textContent=list?.length?String(list.filter(d=>d.status==='accepted').length):'';
   const box=$('#decisionList');
@@ -2087,11 +2171,11 @@ async function loadPreview(){
 }
 $('#notebookPreview').addEventListener('toggle',()=>{if($('#notebookPreview').open)loadPreview();});
 for(const b of all('.tab'))b.onclick=()=>showTab(b.dataset.tab);
-function openSide(open){
+function openSide(open,persist=true){
   if(open)closeSheet({restore:false});
   document.body.classList.toggle('sideopen',open);document.body.classList.toggle('sideclosed',!open);
   $('#panelToggle').setAttribute('aria-expanded',String(open));
-  if(!matchMedia('(max-width:1100px)').matches)store.set('relay.side',open?'open':'closed');
+  if(persist&&!matchMedia('(max-width:1100px)').matches)store.set('relay.side',open?'open':'closed');
 }
 $('#scene').addEventListener('studio-open-panel',e=>{
   if(!['gallery','decisions'].includes(e.detail))return;
@@ -2363,7 +2447,7 @@ function sceneState(){
   const pickRow=featured(running,{pick:studioPick});
   if(studioPick!=null&&pickRow?.id!==studioPick)studioPick=null;// the picked task finished
   const shared={projectId:state.project.id,agents:state.agents,accountQuotas:state.accountQuotas,limits:state.providerLimits||{},models:{codex:state.settings?.codexModel||'',claude:state.settings?.claudeModel||''},waiting:state.waiting||[],skew,
-    running,busy:agentLoad(running),wakeRetry:ids.filter(a=>wakeTask(a)),agentContext:agentContext()};
+    running,busy:agentLoad(running),wakeRetry:ids.filter(a=>wakeTask(a)),agentContext:agentContext('codex')};
   const other=studioPick!=null&&studioPick!==own?.id?pickRow:null;
   const fallback=!own&&!other?running.find(r=>r.id===state.active?.id)||null:null;
   const chain=chains().find(c=>active&&c.ids.has(active.id))||chains().at(-1),latest=chain?.latest;
@@ -2386,8 +2470,10 @@ function sceneState(){
     attention:needs?{agent:lastAgent,label:latest.state==='done'?'Choose a direction':latest.state==='paused'?'Paused · needs you':latest.state==='asking'?'Needs your answers':latest.state==='waiting_limit'?'Waiting for a usage limit':'Needs your attention'}:null});
 }
 function render(){
+  syncComposerModels();
   if(!state)return;
   projectMenu();sceneState();roster();updateComposer();renderQueue();history();thread();permissionCards();taskCard();activityLog();questionCard();deliverables();decisions();notebook();profilePanel();galleryPanel();if(sideTab==='gallery')galleryReview.load(false);if(sideTab==='decisions')workspaceTools.load(false);applyStudio();crumb();attention();updateBar();appUpdateSettings.sync(state.appUpdate);
+  board.update(state,id,openRequest(),skew);
   checkPaths();
   const n=Object.values(state.agents).filter(Boolean).length;
   $('#online').innerHTML='<b class="signal'+(n<ids.length?' partial':'')+'"></b>'+n+' of '+ids.length+' agents';
@@ -2493,7 +2579,7 @@ async function refresh(){
         if(!data.partial){controlRecords=data.controls||[];historyBefore=data.history?.before;historyMore=!!data.history?.hasOlder;historyOwner=wanted;}
         else controlRecords=mergeMessages(controlRecords,data.controls||[]);
         if(Object.hasOwn(data,'team'))sessionTeam=data.team;
-        sessionTodos=data.todos||[];
+        sessionTodos=data.todos||[];continuityRows=data.continuity||[];
         tasks=data.tasks;snaps=data.snapshots||[];questionReqs=data.questions||[];childRecords=data.children||[];pairRecords=data.pairWork||[];permissionRecords=data.permissions||[];
         syncedId=data.now?wanted:'';syncedSince=data.now?Math.max(1,data.now-3000):0;
       }
@@ -2751,10 +2837,11 @@ async function loadAgentSetup(){
 function settings(){
   if(!state)return;
   $('#preferror').textContent='';
-  $('#codexModel').value=state.settings.codexModel??'';
+  $('#codexModel').value=state.settings.codexModel??'';$('#codexModel').options=state.settings.codexOptions||{};
   $('#codexThreadResume').checked=state.settings.codexThreadResume===true;
   $('#compactContextTrial').checked=state.settings.compactContextTrial===true;
-  $('#claudeModel').value=state.settings.claudeModel??'';
+  $('#claudeThreadResume').checked=state.settings.claudeThreadResume===true;
+  $('#claudeModel').value=state.settings.claudeModel??'';$('#claudeModel').options=state.settings.claudeOptions||{};
   $('#askQuestions').checked=state.settings.askQuestions===true;
   $('#discussionRounds').value=String(state.settings.discussionRounds??2);
   $('#collaborationRepairs').value=String(state.settings.collaborationRepairs??2);
@@ -2833,7 +2920,7 @@ $('#prefs').onsubmit=async e=>{
   const limits={action:$('#limAction').value};
   for(const k of limitFields){const v=$('#lim'+k).value;limits[k[0].toLowerCase()+k.slice(1)]=v===''?null:Number(v);}
   store.set('relay.chime',$('#chime').checked?'1':null);if($('#chime').checked)unlockAudio();
-  try{await api('settings',{rates,codexModel:$('#codexModel').value,codexThreadResume:$('#codexThreadResume').checked,compactContextTrial:$('#compactContextTrial').checked,claudeModel:$('#claudeModel').value,askQuestions:$('#askQuestions').checked,discussionRounds:Number($('#discussionRounds').value),collaborationRepairs:Number($('#collaborationRepairs').value),concurrency:Number($('#concurrency').value),autoResume:$('#autoResume').checked,limits,alerts:alertForm(),idleMinutes:$('#idleMinutes').value===''?null:Number($('#idleMinutes').value),commandMinutes:$('#commandMinutes').value===''?null:Number($('#commandMinutes').value)});
+  try{await api('settings',{rates,codexOptions:$('#codexModel').options,claudeOptions:$('#claudeModel').options,codexModel:$('#codexModel').value,codexThreadResume:$('#codexThreadResume').checked,claudeThreadResume:$('#claudeThreadResume').checked,compactContextTrial:$('#compactContextTrial').checked,claudeModel:$('#claudeModel').value,askQuestions:$('#askQuestions').checked,discussionRounds:Number($('#discussionRounds').value),collaborationRepairs:Number($('#collaborationRepairs').value),concurrency:Number($('#concurrency').value),autoResume:$('#autoResume').checked,limits,alerts:alertForm(),idleMinutes:$('#idleMinutes').value===''?null:Number($('#idleMinutes').value),commandMinutes:$('#commandMinutes').value===''?null:Number($('#commandMinutes').value)});
     // Close only once the saved settings have loaded: closing with stale ones means reopening shows old values,
     // and saving again would undo this change. The form still holds the chosen values, so saving again is safe.
     if(!await refresh()){$('#preferror').textContent='Settings saved, but Relay couldn’t reload them. Save again or close once Relay is reachable.';return;}
