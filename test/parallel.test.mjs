@@ -1,5 +1,5 @@
-// Parallel projects: tasks in different projects run side by side, bounded by a limit; a project never
-// runs two tasks, folders that overlap take turns, and each task's controls reach only that task.
+// Parallel projects: tasks in different projects run side by side, bounded by a limit; sessions can share a project,
+// separate projects with folders that overlap take turns, and each task's controls reach only that task.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,rmSync,symlinkSync} from 'node:fs';
@@ -60,9 +60,9 @@ test('a limit of 1 runs one task at a time',async t=>{
   assert.ok(g.together.every(set=>set.length===1),JSON.stringify(g.together));
 });
 
-test('one project never runs two tasks; its later task waits even when a slot is free',async t=>{
+test('an unconfirmed writer waits even when a slot is free',async t=>{
   const f=fixture(t),a=f.project('A'),b=f.project('B');
-  const a1=f.add(a),a2=f.add(a),b1=f.add(b);
+  const a1=f.add(a),a2=f.add(a,'writer',{access:'project'}),b1=f.add(b);
   const g=gated(),q=createQueue(f.db,g.execute,null,{limit:()=>3});
   const done=q.drain();await tick();
   assert.ok(g.started(a1.task)&&g.started(b1.task)&&!g.started(a2.task));
@@ -151,4 +151,33 @@ test('a recorded usage limit holds automatic turns, but an explicit retry runs',
   assert.equal(await runTask(f.db,{...next,ctrl:new AbortController(),turnBlocked},{codex:adapter,claude:adapter}),'done');
   assert.deepEqual(calls,['codex']);
   assert.deepEqual(blocked,[false,true]);
+});
+
+test('only approved writers overlap, with undo protected on both sides',async t=>{
+  const f=fixture(t),p=f.project('shared'),g=gated(),q=createQueue(f.db,g.execute,null,{limit:()=>4});
+  const first=f.add(p,'first',{access:'full'});
+  const second=f.add(p,'second',{access:'project',alongside:[first.task]});
+  const stale=f.add(p,'stale',{access:'full',alongside:[first.task]});
+  const later=f.add(p,'later',{sessionId:stale.session});
+  const reader=f.add(p,'reader');
+  const same=f.add(p,'same',{sessionId:first.session,access:'full',alongside:[first.task,second.task,reader.task]});
+  const done=q.drain();
+  assert.deepEqual([...g.running],[first.task,second.task,reader.task]);
+  assert.ok(f.db.sharedChanges(first.task)&&f.db.sharedChanges(second.task));
+  assert.equal(f.db.sharedChanges(reader.task),false);
+  g.release(first.task);await tick();
+  assert.ok(!g.started(stale.task)&&!g.started(later.task));
+  assert.ok(g.started(same.task));
+  q.close();await done;
+});
+
+test('read-only work shares a slot pool without disabling writer undo',async t=>{
+  const f=fixture(t),p=f.project('shared'),g=gated(),q=createQueue(f.db,g.execute,null,{limit:()=>2});
+  const writer=f.add(p,'writer',{access:'project'}),reader=f.add(p),extra=f.add(p);
+  const done=q.drain();
+  assert.deepEqual([...g.running],[writer.task,reader.task]);
+  assert.equal(f.db.sharedChanges(writer.task),false);
+  g.release(reader.task);await tick();
+  assert.ok(g.started(extra.task));
+  q.close();await done;
 });

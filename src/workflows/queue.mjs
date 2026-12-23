@@ -1,10 +1,7 @@
 import { route, routes } from '../../public/routes.js';
 
 // Runs queued tasks. A whole handoff owns its slot until its last agent finishes.
-// Tasks in different projects may run at the same time, up to limit() at once (Settings → "Tasks at the
-// same time", default 2; 1 runs one task at a time). The claim itself (store.claimNext) skips a task
-// whose project or folder is already in use, so one project never runs two tasks, and two projects
-// that share a folder (the same folder, or one inside the other) don't either.
+// Main tasks share limit(). The store checks session order and overlap approvals.
 // held(): while true, nothing new starts ("Pause new starts for restart"); running tasks finish.
 // Side questions ("Ask Codex now": one agent, read-only) don't hold a project or folder and have their
 // own slots, sideLimit() at once. sideLimit() 0 means they share the task slots (Relay does that while
@@ -13,7 +10,7 @@ export function createQueue(store, execute, onFinish, {limit=()=>1, held=()=>fal
   const running=new Map();
   let closing=false;
   const main=()=>[...running.values()].filter(j=>!j.side);
-  const busy=()=>main().map(j=>({id:j.id,projectId:j.projectId,folder:j.folder}));
+  const busy=()=>main().map(j=>({id:j.id,projectId:j.projectId,folder:j.folder,session:j.session,access:j.access}));
   function free(){
     const slots=Math.max(1,limit()),sides=Math.max(0,sideLimit()|0);
     if(!sides){const open=running.size<slots;return {main:open,side:open};}
@@ -58,7 +55,7 @@ export function createQueue(store, execute, onFinish, {limit=()=>1, held=()=>fal
     get active(){return main()[0]??running.values().next().value??null;},
     get running(){return [...running.values()];},
     find:id=>running.get(id)??null,
-    // The project's main task (side questions running next to it are not it).
+    // First main task for callers without a selected session.
     forProject:projectId=>main().find(j=>j.projectId===projectId)??null,
     sides:projectId=>[...running.values()].filter(j=>j.side&&j.projectId===projectId),
     drain,

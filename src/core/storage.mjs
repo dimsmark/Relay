@@ -103,7 +103,7 @@ export function openStore(directory, defaultFolder) {
     addColumns('tasks',{created:'INTEGER',started:'INTEGER',finished:'INTEGER',root:'INTEGER',parent:'INTEGER',kind:"TEXT NOT NULL DEFAULT 'new'",start_step:'INTEGER NOT NULL DEFAULT 0',override:'TEXT',attachments:'TEXT',note:'TEXT'});
     // side=1: a read-only question asked while other work runs ("Ask Codex now"). It runs next to the
     // project's main task, is never the session's "current task" and takes no follow-ups or recovery.
-    addColumns('tasks',{side:'INTEGER NOT NULL DEFAULT 0'});
+    addColumns('tasks',{alongside:'TEXT',shared_changes:'INTEGER NOT NULL DEFAULT 0',side:'INTEGER NOT NULL DEFAULT 0'});
     db.exec(`UPDATE tasks SET root=id WHERE root IS NULL;
     CREATE INDEX IF NOT EXISTS tasks_by_session ON tasks(session,id);
     CREATE INDEX IF NOT EXISTS messages_by_task ON messages(task,step);
@@ -359,14 +359,14 @@ export function openStore(directory, defaultFolder) {
   const insertTask=db.prepare('INSERT INTO tasks(request_key,session,text,mode,access,settings,created,root,parent,kind,start_step,override,attachments) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
   const attachmentJSON=list=>list?.length?JSON.stringify(list):null;
   // team (optional): the Team setup chosen before the session's first message; saved with the session.
-  function enqueue({requestKey,projectId,sessionId,text,mode,access,settings,attachments,side=false,team=null}) {
+  function enqueue({requestKey,projectId,sessionId,text,mode,access,settings,attachments,side=false,team=null,alongside=null}) {
     const attached=!!(sessionId&&claudeSession(sessionId));
     if(side)checkSide(sessionId,mode,access,attached);
     if(team!=null)team=cleanTeam(team);
     // A skipped setup (nothing filled in) saves nothing, so the project's last real team still fills in the next one.
     if(team&&!team.codex.model&&!team.codex.roles&&!team.claude.model&&!team.claude.roles&&!team.both.roles&&!team.codex.options?.effort&&!team.codex.options?.speed&&!team.claude.options?.effort&&!team.claude.options?.speed)team=null;
     db.exec('BEGIN IMMEDIATE');
-    try{const result=insertNew({requestKey,projectId,sessionId,text,mode,access,settings,attachments,side,attached,team});db.exec('COMMIT');return result;}
+    try{const result=insertNew({requestKey,projectId,sessionId,text,mode,access,settings,attachments,side,attached,team,alongside});db.exec('COMMIT');return result;}
     catch(e){db.exec('ROLLBACK');throw e;}
   }
   // A side question: one agent, read-only, in an existing session that isn't an attached Claude session.
@@ -376,7 +376,7 @@ export function openStore(directory, defaultFolder) {
     if(!['codex','claude'].includes(mode)||access!=='read')throw conflict('A question asked now goes to one agent, read-only.');
   }
   // The body of enqueue, inside the caller's transaction.
-  function insertNew({requestKey,projectId,sessionId,text,mode,access,settings,attachments,side,attached,team=null}) {
+  function insertNew({requestKey,projectId,sessionId,text,mode,access,settings,attachments,side,attached,team=null,alongside=null}) {
     // A side chat (side-chats.mjs) is read-only and runs one turn at a time: every task in it, however it was
     // submitted (/api/side-chats, /api/run, Ask now), must be a side question to one agent with read-only access.
     if(sessionId&&db.prepare('SELECT 1 FROM side_chats WHERE id=?').get(sessionId)&&(!side||access!=='read'||!['codex','claude'].includes(mode)))
@@ -397,7 +397,8 @@ export function openStore(directory, defaultFolder) {
       settings=withTeamModels(settings,sessionTeam(id));
       const row=insertTask.run(requestKey,id,text,mode,access,JSON.stringify(settings),now,null,null,'new',0,null,attachmentJSON(attachments));
       const taskId=Number(row.lastInsertRowid);
-      db.prepare('UPDATE tasks SET root=?,side=? WHERE id=?').run(taskId,+!!side,taskId);
+      db.prepare('UPDATE tasks SET root=?,side=?,alongside=? WHERE id=?').run(taskId,+!!side,
+        !side&&Array.isArray(alongside)?JSON.stringify(alongside.filter(Number.isSafeInteger).slice(0,4)):null,taskId);
       return {task:taskId,session:id,side:!!side};
   }
   // "Ask now" on a follow-up that is still waiting for the running task's next turn: withdraw it from
@@ -630,8 +631,7 @@ export function openStore(directory, defaultFolder) {
   // A folder that can't be resolved is unknown, and unknown overlaps everything (the task waits).
   const pathKey=folder=>{try{return path.normalize(fs.realpathSync.native(folder)).replace(/[\\/]+$/,'').toLowerCase();}catch{return null;}};
   const overlaps=(a,b)=>a==null||b==null||a===b||a.startsWith(b+path.sep)||b.startsWith(a+path.sep);
-  // The oldest queued task that may start next to the running ones (busy: [{projectId, folder}]): not in a
-  // project that is running, and not in a folder that is the same as, inside, or around a running task's.
+  // Sessions may share a project. Separate projects with overlapping folders still wait.
   // One transaction, so a task is claimed once.
   // A side question (read-only, one agent) ignores projects and folders: it may run next to anything.
   // kinds: which kinds have a free slot ({main, side}); the queue counts each kind separately.
@@ -640,17 +640,27 @@ export function openStore(directory, defaultFolder) {
   function claimNext(busy=[],{main=true,side=true}={}){
     db.exec('BEGIN IMMEDIATE');
     try{
-      const select="SELECT t.id,t.session,t.text,t.mode,t.access,t.settings,t.root,t.parent,t.kind,t.start_step,t.override,t.attachments,t.side,s.project_id AS projectId,s.folder FROM tasks t JOIN sessions s ON s.id=t.session WHERE state='queued' ORDER BY t.id";
+      const select="SELECT t.id,t.session,t.text,t.mode,t.access,t.settings,t.root,t.parent,t.kind,t.start_step,t.override,t.attachments,t.side,t.alongside,s.project_id AS projectId,s.folder FROM tasks t JOIN sessions s ON s.id=t.session WHERE state='queued' ORDER BY t.id";
       let task;
-      const used=busy.map(b=>({projectId:b.projectId,key:pathKey(b.folder)}));
+      const used=busy.map(b=>({...b,key:pathKey(b.folder)})),waitingSessions=new Set();
       for(const candidate of db.prepare(select).iterate()){
         // A side chat is one conversation: its next question waits for the previous answer (different side
         // chats, and Ask-now questions in a main conversation, still run side by side).
         if(candidate.side){if(side&&!sideChatBusy(candidate.session)){task=candidate;break;}continue;}
         if(!main)continue;
+        if(waitingSessions.has(candidate.session))continue;
+        waitingSessions.add(candidate.session);
         if(used.length){
-          const key=pathKey(candidate.folder);
-          if(used.some(u=>u.projectId===candidate.projectId||overlaps(u.key,key)))continue;
+          const key=pathKey(candidate.folder),approved=json(candidate.alongside,[])||[];
+          const peers=used.filter(u=>u.projectId===candidate.projectId);
+          if(used.some(u=>u.projectId!==candidate.projectId&&overlaps(u.key,key)))continue;
+          if(peers.some(u=>!u.session||u.session===candidate.session||
+            (candidate.access!=='read'&&!approved.includes(u.id))))continue;
+          // Shared snapshots cannot distinguish the writers, even after a restart.
+          if(candidate.access!=='read'){
+            const mark=db.prepare('UPDATE tasks SET shared_changes=1 WHERE id=?');
+            for(const peer of peers)if(peer.access!=='read'){mark.run(peer.id);mark.run(candidate.id);}
+          }
         }
         task=candidate;break;
       }
@@ -794,7 +804,8 @@ export function openStore(directory, defaultFolder) {
   // Snapshots of every attempt of one durable task, oldest first.
   const snapshotChain=taskId=>db.prepare('SELECT s.* FROM snapshots s JOIN tasks t ON t.id=s.task WHERE coalesce(t.root,t.id)=(SELECT coalesce(root,id) FROM tasks WHERE id=?) ORDER BY s.task').all(taskId).map(shapeSnapshot);
   // Per task in a session: how many files it changed and whether that was undone (the app shows the buttons).
-  const snapshotSummary=sessionId=>db.prepare("SELECT task,state,json_array_length(coalesce(changes,'[]')) AS count,undone,partial,coverage FROM snapshots WHERE session=? ORDER BY task").all(sessionId).map(r=>({...r,coverage:json(r.coverage,null)}));
+  const sharedChanges=taskId=>!!db.prepare('SELECT 1 FROM tasks WHERE shared_changes=1 AND coalesce(root,id)=(SELECT coalesce(root,id) FROM tasks WHERE id=?)').get(taskId);
+  const snapshotSummary=sessionId=>db.prepare("SELECT task,state,(SELECT shared_changes FROM tasks WHERE id=snapshots.task) AS shared_changes,json_array_length(coalesce(changes,'[]')) AS count,undone,partial,coverage FROM snapshots WHERE session=? ORDER BY task").all(sessionId).map(r=>({...r,coverage:json(r.coverage,null)}));
   const markUndone=(taskIds,value,partial=null)=>{for(const t of taskIds)db.prepare('UPDATE snapshots SET undone=?,partial=? WHERE task=?').run(value,partial?1:null,t);};
   const unfinishedSnapshots=()=>db.prepare("SELECT s.task,s.folder FROM snapshots s JOIN tasks t ON t.id=s.task WHERE s.state='taking' AND t.state<>'running'").all();
   // Keep restore points for the most recent tasks. Returns the stored copies still in use, so the rest can be deleted.
@@ -1160,7 +1171,7 @@ export function openStore(directory, defaultFolder) {
     enqueue,askDirection,enqueueRecovery,recoveryPoint,claimNext,waiting,cancelQueued,holdTask,limitWaits,autoResume,stopWaiting,runningChildren,
     questBoard,markSeen,questHistory,questionsFor,questionRounds,openQuestions,askQuestions,saveQuestionDraft,answerQuestions,
     decisions,addDecision,updateDecision,removeDecision,lineage,skipStage,addDirection,deliverDirections,claimDirections,editDirection,withdrawDirection,pendingDirections,attachmentInUse,
-    beginSnapshot,saveSnapshot,saveCoverage,snapshotOf,snapshotChain,snapshotSummary,markUndone,unfinishedSnapshots,pruneSnapshots,
+    beginSnapshot,saveSnapshot,saveCoverage,snapshotOf,snapshotChain,sharedChanges,snapshotSummary,markUndone,unfinishedSnapshots,pruneSnapshots,
     sessionTeam,lastTeam,saveSessionTeam,sessionFamily,quietSessions,archiveSession,deleteSession,
     notes,saveNotes,profile,saveProfile,setRestore,skipSnapshot,preferredList,preferredOne,preferredTotal,addPreferred,removePreferred,preferredUsedBy,limitAlert,markLimitAlerted,
     spendToday,spendTask,noteTask,search,prompts,addPrompt,updatePrompt,removePrompt,

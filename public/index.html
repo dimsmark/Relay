@@ -100,6 +100,14 @@
       <form id="composer" class="composer">
         <section id="waiting" hidden><h3>Queued <span id="waitingCount"></span></h3><ol id="waitingList"></ol></section>
         <p id="sidenote" class="sidenote" hidden aria-live="polite"></p>
+        <div id="overlap" hidden aria-live="polite">
+          <div id="overlapInfo"></div>
+          <div id="overlapActions" hidden>
+            <button type="submit" class="button primary" data-overlap="run">Run anyway</button>
+            <button type="submit" class="button" data-overlap="wait">Add to queue</button>
+            <button type="button" class="button" id="cancelOverlap">Cancel</button>
+          </div>
+        </div>
         <div class="composerbox">
           <div id="promptsMenu" class="promptsmenu" hidden role="dialog" aria-label="Saved prompts"></div>
           <div id="quoteList" class="quotelist" hidden aria-label="Quoted passages"></div><div id="attachList" class="attachlist" hidden aria-label="Attached files"></div>
@@ -296,7 +304,7 @@
 <label class="field">Legacy discussion depth<select id="discussionRounds"><option value="2">Thorough: up to 2 revision rounds</option><option value="1">Quick: 1 revision round</option><option value="0">Direct: decide after the first challenge</option></select><small>Only used by the older Autonomous team workflow. Work together uses a short plan without debate rounds.</small></label>
 <label class="field">Automatic repair rounds<input type="number" id="collaborationRepairs" min="0" max="5" value="2"><small>Total per original Work together task, including retries and answers. Default: 2. Repeated blockers also pause repairs. Retry does not reset the count; raise this limit before retrying an exhausted task. Completed work is kept.</small></label>
 <label class="check"><input type="checkbox" id="autoResume">Restart held tasks when a usage limit resets. Off: Relay shows Resume on the task and starts nothing. On: Relay starts the task again by itself once the reset time passes, which can spend money while you’re away. A task is only held if its stage hadn’t started; one that hit the limit partway still needs Retry. Without a reported reset time, a task always waits for you.</label>
-<label class="field">Tasks at the same time<select id="concurrency"><option value="1">1: one task at a time</option><option value="2">2 (default)</option><option value="3">3</option><option value="4">4</option></select><small>Tasks in different projects can run side by side. A project never runs two tasks at once, and projects that share a folder take turns. Tasks running together share your Claude and Codex usage limits. While a daily spending limit is set, Relay runs one task at a time.</small></label>
+<label class="field">Tasks at the same time<select id="concurrency"><option value="1">1: one task at a time</option><option value="2">2 (default)</option><option value="3">3</option><option value="4">4</option></select><small>Different sessions can run together. Relay asks before starting another writer in the same project. Separate projects with overlapping folders take turns. Tasks running together share your Claude and Codex usage limits. While a daily spending limit is set, Relay runs one task at a time.</small></label>
 <label class="check"><input type="checkbox" id="notify">Notify me when a task finishes or needs attention while Relay is in the background</label>
 <label class="check"><input type="checkbox" id="chime">Play a sound when a task finishes or needs attention <span data-browser-only>(also works on the phone page while it’s open)</span></label>
 <details id="appUpdate" hidden><summary>Updates</summary>

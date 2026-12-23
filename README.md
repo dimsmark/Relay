@@ -38,6 +38,8 @@ For a first look, choose **Read only** and try:
 
 ### Follow work across projects
 
+Different sessions in a project can run together. When another task is running, send a new editing task and choose **Run anyway**, **Add to queue** or **Cancel**. Read-only messages can start without confirmation. The global task limit still applies. Concurrent writers share files, so their changes may conflict and Relay disables Undo and Redo for both tasks. Tasks in one session stay in order.
+
 The **Quest Board** opens by default in desktop windows at least 1150 pixels wide. Use the menus above the Studio to switch projects or sessions. Leave **All projects** selected to keep an eye on background work, or choose **This project** to narrow the board.
 
 | Column | What you can do |

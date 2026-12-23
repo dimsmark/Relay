@@ -499,6 +499,11 @@ dialog.viewer[open]{display:flex}
 .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:#25232b;border:1px solid var(--edge2);border-radius:9px;padding:5px;display:grid;min-width:250px;box-shadow:0 14px 50px #0009}
 .menu button{background:none;border:0;text-align:left;padding:8px 10px;border-radius:6px;color:var(--text);font-size:.84rem}.menu button:hover,.menu button:focus-visible{background:#322e3b}
 .composerbox{position:relative}
+#overlap{font-size:.82rem;color:var(--muted);padding:6px 10px;margin-bottom:5px;overflow-wrap:anywhere}
+#overlap.confirm,.reply-overlap{padding:6px 10px;overflow-wrap:anywhere;background:#30271e;border:1px solid #795b37;border-radius:9px;color:#ffe1b7}
+#overlapInfo{max-height:18vh;overflow:auto}
+#overlapActions{margin-top:7px}
+#overlapActions button{margin:2px}
 .promptsmenu{position:absolute;left:8px;bottom:calc(100% + 8px);z-index:30;width:min(420px,calc(100vw - 40px));max-height:60vh;overflow:auto;background:#25232b;border:1px solid var(--edge2);border-radius:10px;padding:10px 12px;box-shadow:0 14px 50px #0009}
 .phead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;font-size:.88rem}
 .plist{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:4px}

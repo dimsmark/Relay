@@ -500,6 +500,33 @@ function messageTarget(text=$('#prompt').value){
   const mention=mentionOf(text);
   return target&&(!mention||composerMode(target.mode)===composerMode(mention))?target:null;
 }
+let overlapChoice='';
+function projectPeers(){
+  const jobs=projectRunning(state||{}).filter(j=>!j.side);
+  return jobs.some(j=>j.session===id)?[]:jobs;
+}
+const peerKey=jobs=>JSON.stringify([id,...jobs.map(j=>j.task)]);
+$('#cancelOverlap').onclick=()=>{overlapChoice='';updateComposer();$('#prompt').focus();};
+function peerList(jobs){
+  return jobs.map(j=>{
+    const description=state.quests?.cards.find(c=>c.id===j.task)?.summary||j.title||'Task #'+j.task;
+    return esc(agentName(j.agent))+' · '+esc(description)+(j.started?' · started '+ago(Date.now()+skew-j.started):'');
+  }).join('<br>');
+}
+const overlapWarning='These sessions share files. Edits can conflict. Undo is unavailable for overlapping writers.';
+function showOverlap(jobs,read){
+  const box=$('#overlap'),actions=$('#overlapActions');
+  if(read||!jobs.length||overlapChoice!==peerKey(jobs))overlapChoice='';
+  box.hidden=!jobs.length;
+  actions.hidden=!overlapChoice;
+  box.classList.toggle('confirm',!!overlapChoice);
+  if(box.hidden)return;
+  const list=peerList(jobs);
+  const hint=read?'Read only · Can run alongside other sessions.':overlapChoice?
+    overlapWarning:'Send to choose whether to run together or queue.';
+  const html='<strong>Running in this project</strong><br>'+list+'<br>'+hint;
+  if($('#overlapInfo').innerHTML!==html)$('#overlapInfo').innerHTML=html;
+}
 function updateComposer(){
   $('#teamSetupOpen').disabled=pending||!state;
   const continued=continuedSession();
@@ -523,7 +550,10 @@ function updateComposer(){
   document.body.classList.toggle('directing',asDirection);
   // A new task here starts now unless this project is running, every task slot is in use, new starts
   // are paused for a restart, or a running task uses this folder (the server works that out: startsNow).
-  $('#sendLabel').textContent=asDirection?'Send':active||(state&&state.startsNow===false)?'Queue task':'Send';
+  const peers=asDirection||pending?[]:projectPeers();
+  showOverlap(peers,access==='read');
+  const queues=!asDirection&&(peers.length?state.hold||state.slots.used>=state.slots.limit:active||state?.startsNow===false);
+  $('#sendLabel').textContent=peers.length&&access!=='read'?'Choose…':queues?'Queue task':'Send';
   const live=asDirection&&mode==='collaborate'&&active?.session===id;
   $('#send').title=live?'Steer the team now. Relay interrupts the active turns and continues with your message.':asDirection?'Add to this task; pending messages are included together in its next agent turn.':'Start a separate task.';
   const conversationalAnswer=asDirection&&mode==='collaborate'&&['asking','error','interrupted','blocked'].includes(target.latest.state);
@@ -563,7 +593,7 @@ function updateComposer(){
   $('#workflowNotice').textContent=asDirection?'· continuing '+r.label+' · '+accessLabels[access]:offline.length?'· agent offline':builds&&access==='read'?'· read only':'';
   // With the controls folded away, this button still says where the message goes and with what access.
   // The fold hides the reason a task would queue, so the button itself says so (the reason is inside).
-  const queues=!asDirection&&!!(active||(state&&state.startsNow===false));
+
   $('#composerMoreLabel').textContent=(asDirection?'Continuing '+r.label:r.label)+' · '+accessLabels[access]+(offline.length?' · agent offline':'')+(queues?' · will queue':'');
   $('#composerMore').classList.toggle('warn',offline.length>0||(builds&&access==='read'));
 }
@@ -887,11 +917,12 @@ function changesRow(chain,running){
   const undone=ready.every(s=>s.undone),partial=!undone&&ready.some(s=>s.partial),count=ready.reduce((n,s)=>n+s.count,0);
   const label=ready.length===1?count+' file'+(count>1?'s':'')+' changed':'Files changed';
   return row('<span class="ev'+(undone?' dim':'')+'">'+label+(undone?' · undone':partial?' · partially restored':'')+'</span><button type="button" class="button" data-changes="'+chain.latest.id+'">View changes</button>'+
-    (undone?'<button type="button" class="button" data-redo-task="'+chain.latest.id+'">Redo</button>':'<button type="button" class="button" data-undo-task="'+chain.latest.id+'" title="Put the files back the way they were before this task">'+(partial?'Undo the rest':'Undo')+'</button>'+(partial?'<button type="button" class="button" data-redo-task="'+chain.latest.id+'">Redo all</button>':'')));
+    (list.some(s=>s.shared_changes)?'<span class="muted small">Shared changes · Undo unavailable</span>':undone?'<button type="button" class="button" data-redo-task="'+chain.latest.id+'">Redo</button>':'<button type="button" class="button" data-undo-task="'+chain.latest.id+'" title="Put the files back the way they were before this task">'+(partial?'Undo the rest':'Undo')+'</button>'+(partial?'<button type="button" class="button" data-redo-task="'+chain.latest.id+'">Redo all</button>':'')));
 }
 function dchanges(c){
   const ready=snapFor(c).filter(s=>s.state==='ready'&&s.count);
   if(!ready.length||(state?.active&&c.ids.has(state.active.id)))return '';
+  if(snapFor(c).some(s=>s.shared_changes))return '<button type="button" class="linkbtn" data-changes="'+c.latest.id+'">View shared changes</button>';
   const undone=ready.every(s=>s.undone);
   return '<div class="dactions"><button type="button" class="linkbtn" data-changes="'+c.latest.id+'">View changes</button><button type="button" class="linkbtn" '+(undone?'data-redo-task':'data-undo-task')+'="'+c.latest.id+'">'+(undone?'Redo':'Undo changes')+'</button></div>';
 }
@@ -1966,11 +1997,26 @@ function openReply(entry,m,{focus=true}={}){
     close();p.focus();p.setSelectionRange(p.value.length,p.value.length);
   };
   const send=box.querySelector('[data-reply-send]');
-  send.onclick=async()=>{
+  const warning=document.createElement('div');
+  warning.className='reply-overlap';warning.hidden=true;box.append(warning);
+  let shown='';
+  send.onclick=()=>submitReply();
+  async function submitReply(choice){
+    const peers=messageTarget(area.value.trim())?[]:projectPeers();
+    if(peers.length&&accessSelect.value!=='read'&&(!choice||shown!==peerKey(peers))){
+      shown=peerKey(peers);
+      warning.innerHTML='<strong>Running in this project</strong><br>'+peerList(peers)+'<br>'+overlapWarning+'<br>'+
+        '<button type="button" class="button primary">Run anyway</button> <button type="button" class="button">Add to queue</button> <button type="button" class="button">Cancel</button>';
+      const [run,wait,cancel]=warning.querySelectorAll('button');
+      run.onclick=()=>submitReply('run');wait.onclick=()=>submitReply('wait');
+      cancel.onclick=()=>{warning.hidden=true;area.focus();};
+      warning.hidden=false;cancel.focus();return;
+    }
+    warning.hidden=true;
     const text=area.value.trim();if(!text){area.focus();return;}
     if(pending)return;
     send.disabled=true;error.hidden=true;pending=true;updateComposer();
-    try{await deliver({text,attachments:[],quoted:[replyQuote(m)]});close();followNext=true;await refresh();toast('Reply sent.');}
+    try{await deliver({text,attachments:[],quoted:[replyQuote(m)],alongside:choice==='run'?peers.map(j=>j.task):null});close();followNext=true;await refresh();toast('Reply sent.');}
     catch(err){error.textContent=err.message;error.hidden=false;send.disabled=false;if(err.status===409)await refresh();}
     finally{pending=false;updateComposer();}
   };
@@ -2558,7 +2604,8 @@ async function refresh(){
   if(syncing){again=true;return new Promise(done=>refreshWaiters.push(done));}syncing=true;
   try{
     const version=sessionVersion,first=!state,wasActive=!!state?.active;
-    const next=await api('state');
+    const focus=first?(new URL(location.href).searchParams.get('session')||sessionStorage.getItem(sessionKey())||(!projectId&&sessionStorage.getItem('relay.session'))):id;
+    const next=await api(focus?'state?session='+encodeURIComponent(focus):'state');
     // A new Relay instance (after a restart) serves a new interface: reload to use it.
     // While a message is being sent, the new boot is left unhandled, so the first poll after the send
     // settles (success or failure) reloads. Drafts, quote cards and inline replies are already in storage.
@@ -2641,11 +2688,12 @@ async function refresh(){
 // the open task as a follow-up, or a new task. Quotes go first, as Markdown block quotes with their source.
 // The same message retried after a network error keeps its submission key, so it is accepted once.
 const newKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-async function deliver({text,attachments,quoted,ask=null}){
+async function deliver({text,attachments,quoted,ask=null,alongside}){
   const target=ask?null:messageTarget(text),mention=mentionOf(text),body=mention?stripMention(text):text;
   if(mention&&!body&&!attachments.length)throw new Error(target?'Write your message after the agent name.':'Write your message after @'+mention+'.');
   const sendText=quoteText(quoted,agentName)+body;
   const payload=ask?{id,text:sendText,mode:ask,access:'read',side:true,attachments}:target?{id,task:target.latest.id,text:sendText,attachments}:{id,text:sendText,mode:mention||modeSelect.value,access:accessSelect.value,attachments};
+  if(!target&&!ask)payload.alongside=alongside;
   if(target)payload.immediate=$('#immediateDirection').checked;
   if(!id&&!ask&&!target)payload.team=newSessionTeam();
   const signature=JSON.stringify([projectId,id,text,attachments,quoted,ask,payload.immediate]);
@@ -2674,10 +2722,16 @@ $('#composer').onsubmit=async e=>{
   if(attach.uploading){alertMsg('Wait for the attachments to finish uploading.');return;}
   const attachments=attach.ready(),quoted=quotes.slice();
   if(!text&&!attachments.length){input.focus();if(quoted.length)alertMsg('Write your reply to the quoted text.');return;}
+  const peers=ask||messageTarget(text)?[]:projectPeers();
+  const choice=e.submitter?.dataset.overlap;
+  if(peers.length&&accessSelect.value!=='read'&&(!choice||overlapChoice!==peerKey(peers))){
+    overlapChoice=peerKey(peers);updateComposer();$('#cancelOverlap').focus();return;
+  }
+  const alongside=choice==='run'?peers.map(j=>j.task):null;
   const version=sessionVersion,from=draftKey(),attachedFrom=attachKey(),quotedFrom=quoteKey(),modeFrom=modeKey();
   pending=true;alertMsg();updateComposer();
   try{
-    const sent=await deliver({text,attachments,quoted,ask});
+    const sent=await deliver({text,attachments,quoted,ask,alongside});
     if(ask)toast(agentName(ask)+' is answering it now, read-only.');
     store.set(from,null);store.set(quotedFrom,null);if(!ask)store.set(modeFrom,null);
     if(version===sessionVersion){

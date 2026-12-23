@@ -61,10 +61,10 @@ export function createChanges({viewer, api, project, onChange, onError}) {
     const intro = partial ? 'Partially restored: ' + restored + ' of ' + files.length + ' files are back to how they were before the task; the rest still have the task’s changes.'
       : restored && !applied ? 'These changes were undone. Redo puts the task’s version back.' : 'What this task changed in the project. Undo puts every file back the way it was before the task, or use the buttons on one file.';
     panel.body.innerHTML = '<div class="changebar"><span>' + esc(intro) + '</span>' +
-      (info.busy ? '<span class="muted small">A task is running in this project; undo is available when it finishes.</span>' : actions) + '</div>' +
+      (info.sharedChanges ? '<span class="muted small">Concurrent tasks shared these files. Undo and redo are unavailable.</span>' : info.busy ? '<span class="muted small">A task is running in this project; undo is available when it finishes.</span>' : actions) + '</div>' +
       (info.skipped?.length ? '<p class="muted small">Not restorable (snapshot limit or unsupported file type): ' + info.skipped.map(esc).join(', ') + '</p>' : '') +
       files.map((c, i) => {
-        const cur = c.current, one = !info.busy && c.restorable && cur && cur !== 'other';
+        const cur = c.current, one = !info.sharedChanges && !info.busy && c.restorable && cur && cur !== 'other';
         const fileButtons = one ? (cur !== 'before' ? '<button type="button" class="linkbtn" data-undo-file="' + i + '" title="Put just this file back the way it was before the task">Undo file</button>' : '') +
           (cur !== 'after' ? '<button type="button" class="linkbtn" data-redo-file="' + i + '" title="Put back the task’s version of just this file">Redo file</button>' : '') : '';
         const openable = cur === 'before' ? c.existed : c.exists;

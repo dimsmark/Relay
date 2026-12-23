@@ -174,6 +174,7 @@ const permissionWaitMs=(()=>{const n=Number(process.env.RELAY_PERMISSION_WAIT_MS
 let holdStarts=false;
 // Installation owns a separate pause; ordinary Resume must never release it.
 let updateHold=false;
+let restoring=false;
 const startsHeld=()=>holdStarts||updateHold;
 // Tasks at the same time (Settings, 1–4, default 2). With a daily spending limit set, Relay runs one
 // task at a time: two tasks could otherwise both pass the check and overshoot the limit together.
@@ -421,10 +422,10 @@ function claudeInfo(id){
   return c?{sourceId:c.source_id,sourceFolder:c.source_folder,nativeId:c.native_id,ready:!!c.ready,size:c.size}:null;
 }
 function withClaude(s){return {...s,claude:claudeInfo(s.id)};}
-async function snapshot(project,remote=false) {
+async function snapshot(project,remote=false,session=null) {
   void accountQuotas.refresh();
-  // This project runs at most one task; other projects' tasks may run next to it.
-  const active=queue.forProject(project.id);
+  // The open session owns Stop, Pause and the activity log.
+  const active=queue.running.find(j=>!j.side&&j.projectId===project.id&&j.session===session)??queue.forProject(project.id);
   const own=!!active;
   const others=runningList().filter(r=>r.project!==project.id);
   // Questions asked on the side in this project, running next to its task.
@@ -566,7 +567,7 @@ const server=http.createServer(async(req,res)=>{
       const project=selectedProject(url.searchParams.get('project'));
       return send(200,store.questHistory(project.id,Number(url.searchParams.get('before'))||Number.MAX_SAFE_INTEGER));
     }
-    if(req.method==='GET' && name==='/api/state') return send(200,await snapshot(url.searchParams.has('project')?selectedProject(url.searchParams.get('project')):store.defaultProject,remote));
+    if(req.method==='GET' && name==='/api/state') return send(200,await snapshot(url.searchParams.has('project')?selectedProject(url.searchParams.get('project')):store.defaultProject,remote,url.searchParams.get('session')));
     // A local preview only: no external recipient, credentials, subscription or background push.
     // With no project given it uses the default project, like /api/state; an unknown project is a 404.
     if(req.method==='GET' && name==='/api/dots-preview'){
@@ -659,7 +660,7 @@ const server=http.createServer(async(req,res)=>{
       const project=selectedProject(url.searchParams.get('project'));
       const info=snapshots.combined(projectTask(project,url.searchParams.get('task')).id);
       const states=await snapshots.fileStates(info.tasks.at(-1)??projectTask(project,url.searchParams.get('task')).id);
-      return send(200,{tasks:info.tasks,changes:info.changes.map(c=>({...c,current:states[c.path]??null})),undone:info.undone,partial:info.partial,taking:info.taking,skipped:info.skipped,coverage:info.coverage,busy:!!folderBusy(project)});
+      return send(200,{sharedChanges:store.sharedChanges(Number(url.searchParams.get('task'))),tasks:info.tasks,changes:info.changes.map(c=>({...c,current:states[c.path]??null})),undone:info.undone,partial:info.partial,taking:info.taking,skipped:info.skipped,coverage:info.coverage,busy:!!folderBusy(project)});
     }
     if(req.method==='GET' && name==='/api/change-content'){
       const project=selectedProject(url.searchParams.get('project'));
@@ -853,10 +854,14 @@ const server=http.createServer(async(req,res)=>{
     if(name==='/api/undo'){
       const project=selectedProject(data.project);
       const task=projectTask(project,data.task);
+      if(store.sharedChanges(task.id))throw issue(409,'Concurrent tasks shared these files. Review changes manually to avoid reverting another session.');
       const busyWith=folderBusy(project);
       if(busyWith)throw issue(409,busyWith.projectId===project.id?'A task is running in this project. Undo when it finishes, or stop it first.':'A task in project “'+(store.project(busyWith.projectId)?.name||'another project')+'” is running in this folder. Undo when it finishes, or stop it first.');
       if(data.path!=null&&(typeof data.path!=='string'||data.path.length>1000))throw issue(400,'Choose a file.');
-      return send(200,await snapshots.restore(task.id,{redo:data.redo===true,force:data.force===true,file:data.path??null}));
+      if(restoring)throw issue(409,'Another restore is in progress.');
+      restoring=true;
+      try{return send(200,await snapshots.restore(task.id,{redo:data.redo===true,force:data.force===true,file:data.path??null}));}
+      finally{restoring=false;dispatch();}
     }
     if(name==='/api/profile'){
       const project=selectedProject(data.project);
@@ -1185,7 +1190,8 @@ const server=http.createServer(async(req,res)=>{
       if(typeof requestKey!=='string'||!requestKey.length||requestKey.length>100)throw issue(400,'Invalid submission ID.');
       // side: "Ask … now", a read-only question that runs next to the session's running task.
       // team: the Team setup chosen for a new session, saved with it by its first message.
-      const result=store.enqueue({requestKey,sessionId:data.id,projectId:project.id,text,mode:data.mode,access:data.access,settings:currentSettings(),attachments,side:data.side===true,team:data.team??null});
+      const result=store.enqueue({requestKey,sessionId:data.id,projectId:project.id,text,mode:data.mode,access:data.access,settings:currentSettings(),attachments,side:data.side===true,team:data.team??null,alongside:Array.isArray(data.alongside)?
+        queue.running.filter(j=>!j.side&&j.projectId===project.id&&data.alongside.includes(j.id)).map(j=>j.id):null});
       dispatch();return send(202,result);
     }
     if(name==='/api/unqueue'){
@@ -1318,7 +1324,7 @@ server.listen(port,'127.0.0.1',()=>{
   referencesDir=path.join(dataDir,'references');
   setInterval(()=>{try{resetAlerts();}catch(error){console.error('Reset alerts:',error.message);}try{limitResets();}catch(error){console.error('Limit resets:',error.message);}},30000).unref();resetAlerts();
   snapshots.recover().then(()=>snapshots.clean()).catch(error=>console.error('Restore points:',error.message));
-  queue=createQueue(store,executeJob,afterTask,{limit:taskSlots,held:startsHeld,sideLimit:sideSlots});dispatch();
+  queue=createQueue(store,executeJob,afterTask,{limit:taskSlots,held:()=>restoring||startsHeld(),sideLimit:sideSlots});dispatch();
   // A reset that arrived while Relay was closed (only with automatic restart turned on).
   try{limitResets();}catch(error){console.error('Limit resets:',error.message);}
   console.log('Relay studio is running at '+base);
