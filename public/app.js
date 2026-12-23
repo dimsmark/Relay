@@ -12,7 +12,7 @@ import {createDesktopProjects} from './desktop-projects.js';
 import {createDesktopSetup} from './desktop-setup.js';
 import {projectRunning, projectSelection} from './studio-project.js';
 import { people, drawPerson, startStudio } from './studio.js';
-import { routes, stageAccess, accessLabels, objections, verdict, section, authorNames, currentMode, attachedMode, stageAgents, assignments } from './routes.js';
+import { routes, stageAccess, accessLabels, objections, verdict, section, authorNames, currentMode, attachedMode, sessionMode, stageAgents, assignments } from './routes.js';
 import { esc, markdown as renderMarkdown, summary, parseOptions, fileURL } from './markdown.js';
 import { createViewer, createPathLinks, createAttachments, sizeLabel, extLabel } from './files.js';
 import { createChanges } from './changes.js';
@@ -183,6 +183,7 @@ const markdown=text=>renderMarkdown(text,projectId,{loaded:loadedImages});
 const sessionKey=()=>'relay.session.'+projectId;
 const draftKey=(session=id)=>'relay.draft.'+projectId+'.'+(session||'new');
 const attachKey=(session=id)=>'relay.attach.'+projectId+'.'+(session||'new');
+const modeKey=(session=id)=>'relay.mode.'+projectId+'.'+(session||'new');
 const quoteKey=(session=id)=>'relay.quotes.'+projectId+'.'+(session||'new');
 const replyKey=message=>'relay.reply.'+projectId+'.'+message;
 
@@ -329,6 +330,7 @@ function setId(value){
   sessionVersion++;id=value;sessionTeam=null;selectedSession=state?.sessions.find(s=>s.id===value)||archivedSessions.find(s=>s.id===value)||null;sessionStorage.setItem(sessionKey(),value);
   records=[];tasks=[];continuityRows=[];sessionTodos=[];snaps=[];questionReqs=[];permissionRecords=[];syncedId='';clearTranscript();opened.clear();followNext=true;$('#newTask').checked=false;
   $('#prompt').value=store.get(draftKey())||'';
+  restoreMode();
   attach.load();loadQuotes();
 }
 function saveDraft(){const v=$('#prompt').value;store.set(draftKey(),v.trim()?v:null);}
@@ -424,7 +426,7 @@ async function findClaudeSessions(){
         if(claudeAttachRequest?.key!==s.key)claudeAttachRequest={key:s.key,requestKey:newKey()};
         try{
           const result=await api('claude-sessions',claudeAttachRequest);
-          $('#claudePicker').close();setMode('claude',{keepAccess:true});openSession(result.session);
+          $('#claudePicker').close();openSession(result.session);setMode('claude',{keepAccess:true});
           toast('Session attached to '+state.project.name+'. Send a message to start Relay’s fork.');claudeAttachRequest=null;
         }catch(error){$('#claudePickerError').textContent=error.message;$('#claudePickerStatus').textContent='Attachment not confirmed. Retry this session to check the same request.';}
         finally{claudeAttaching=false;for(const b of $('#claudePicker').querySelectorAll('button,input'))b.disabled=false;}
@@ -459,6 +461,13 @@ function setMode(mode,{keepAccess=false}={}){
   // Asking a single agent defaults to read-only. Changing mode never raises access on its own.
   if(!keepAccess&&routes[mode].group==='ask'&&routes[previous]?.group!=='ask')accessSelect.value='read';
   modeSelect.dataset.last=mode;store.set('relay.mode',mode);store.set('relay.access',accessSelect.value);
+  store.set(modeKey(),JSON.stringify({mode,last:currentSession()?.last_task??null}));
+  updateComposer();
+}
+// Each session opens on the agent or workflow it last used. Permissions stay as they are.
+function restoreMode(){
+  let saved=null;try{saved=JSON.parse(store.get(modeKey())||'null');}catch{}
+  modeSelect.value=modeSelect.dataset.last=sessionMode(id?currentSession():null,saved,store.get('relay.mode'));
   updateComposer();
 }
 modeSelect.onchange=()=>{const next=modeSelect.value;modeSelect.value=modeSelect.dataset.last||next;setMode(next);};
@@ -2354,14 +2363,14 @@ $('#sessionConfirm').addEventListener('keydown',e=>{
 $('#sessionConfirmForm').onsubmit=e=>{e.preventDefault();performSessionAction();};
 // Move the current composer into the new session, retaining any draft already there too.
 function leaveRemovedSession(old=id){
-  const current=old===id;if(current||!id)saveDraft();const text=store.get(draftKey(old))||'',existing=store.get(draftKey(''))||'';
+  const current=old===id,mode=modeSelect.value;if(current||!id)saveDraft();const text=store.get(draftKey(old))||'',existing=store.get(draftKey(''))||'';
   store.set(draftKey(''),[existing,text].filter((v,i,a)=>v&&a.indexOf(v)===i).join('\n\n')||null);
   for(const key of [attachKey,quoteKey]){
     let a=[],b=[];try{a=JSON.parse(store.get(key(''))||'[]');b=JSON.parse(store.get(key(old))||'[]');}catch{}
     if(!Array.isArray(a))a=[];if(!Array.isArray(b))b=[];
     const merged=[...new Map([...a,...b].map(v=>[JSON.stringify(v),v])).values()];store.set(key(''),merged.length?JSON.stringify(merged):null);store.set(key(old),null);
   }
-  store.set(draftKey(old),null);teamEdits.delete(old);if(current){setId('');submission=null;}else if(!id){$('#prompt').value=store.get(draftKey(''))||'';attach.load();loadQuotes();}
+  store.set(draftKey(old),null);teamEdits.delete(old);store.set(modeKey(old),null);if(current){setId('');if(text)setMode(mode,{keepAccess:true});submission=null;}else if(!id){$('#prompt').value=store.get(draftKey(''))||'';attach.load();loadQuotes();}
 }
 async function performSessionAction(){
   if(!sessionAction||sessionActionBusy||pending)return;
@@ -2534,6 +2543,17 @@ async function loadSession(wanted){
 // so `await refresh()` after a save always sees the saved state. Resolves true once the state loaded,
 // false when it couldn't be (callers that must show fresh state check this).
 let refreshWaiters=[];
+// A finished result counts as seen once its session is open in a focused window: its card then leaves the
+// Quest Board's Done column. One that finishes while you are away stays there until you come back.
+let seenSent='';
+function markSeen(){
+  if(!id||page!=='studio'||document.hidden||!document.hasFocus())return;
+  const done=tasks.findLast(t=>!t.side&&t.state==='done');
+  if(!done||done.id<=(currentSession()?.seen??Infinity))return;
+  if(state.quests)state.quests.cards=state.quests.cards.filter(c=>c.id!==done.id||c.state!=='done');
+  const key=id+':'+done.id;if(seenSent===key)return;
+  seenSent=key;api('session/seen',{session:id,task:done.id}).catch(()=>{if(seenSent===key)seenSent='';});
+}
 async function refresh(){
   if(syncing){again=true;return new Promise(done=>refreshWaiters.push(done));}syncing=true;
   try{
@@ -2558,6 +2578,7 @@ async function refresh(){
       if(old&&!store.get(draftKey()))store.set(draftKey(),old);
       sessionStorage.removeItem('relay.draft.'+projectId);
       $('#prompt').value=store.get(draftKey())||'';
+      restoreMode();
       attach.load();loadQuotes();
       const url=new URL(location.href);url.searchParams.set('project',projectId);url.searchParams.delete('session');window.history.replaceState(null,'',url.href);
     }
@@ -2570,9 +2591,11 @@ async function refresh(){
       }
       if(data&&wanted===id&&version===sessionVersion){
         agentThreads=data.agentThreads||data.session?.agentThreads||null;contextOwner=wanted;
-        if(data.archived&&!selectedSession&&!archivesLoaded)await loadArchives();
+        const lateArchive=data.archived&&!selectedSession&&!archivesLoaded;
+        if(lateArchive)await loadArchives();
         if(wanted!==id)return true;
         selectedSession={...(state.sessions.find(s=>s.id===wanted)||archivedSessions.find(s=>s.id===wanted)||selectedSession||{id:wanted}),...(data.session||{}),...(Object.hasOwn(data,'archived')?{archived:data.archived}:{}),...(Object.hasOwn(data,'claude')?{claude:data.claude}:{})};
+        if(lateArchive)restoreMode();
         if(data.partial&&syncedId===wanted){
           // Merge changed messages into the transcript by id.
           const byId=new Map(records.map(m=>[m.id,m]));
@@ -2588,6 +2611,7 @@ async function refresh(){
       }
     }
     const anchor=followNext?null:readingAnchor();
+    markSeen();
     render();
     if(first)desktopProjects.check();
     if(anchor)restoreAnchor(anchor);
@@ -2650,12 +2674,12 @@ $('#composer').onsubmit=async e=>{
   if(attach.uploading){alertMsg('Wait for the attachments to finish uploading.');return;}
   const attachments=attach.ready(),quoted=quotes.slice();
   if(!text&&!attachments.length){input.focus();if(quoted.length)alertMsg('Write your reply to the quoted text.');return;}
-  const version=sessionVersion,from=draftKey(),attachedFrom=attachKey(),quotedFrom=quoteKey();
+  const version=sessionVersion,from=draftKey(),attachedFrom=attachKey(),quotedFrom=quoteKey(),modeFrom=modeKey();
   pending=true;alertMsg();updateComposer();
   try{
     const sent=await deliver({text,attachments,quoted,ask});
     if(ask)toast(agentName(ask)+' is answering it now, read-only.');
-    store.set(from,null);store.set(quotedFrom,null);
+    store.set(from,null);store.set(quotedFrom,null);if(!ask)store.set(modeFrom,null);
     if(version===sessionVersion){
       // Clear only what was sent. Text typed or quoted while the request was pending stays in the composer.
       const typedSince=input.value!==draft;
@@ -2962,4 +2986,5 @@ navigate(['analytics','sessions','search'].includes(location.hash.slice(1))?loca
 let hiddenTicks=0;
 setInterval(()=>{if(!document.hidden){refresh();return;}if((notifyOn()||store.get('relay.chime')==='1')&&++hiddenTicks%4===0)refresh();},1500);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+window.addEventListener('focus',()=>refresh());
 window.addEventListener('online',()=>refresh());

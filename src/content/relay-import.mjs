@@ -103,7 +103,7 @@ export function relayImportStore(db,ownFile){
       const taskKey=db.prepare('SELECT 1 FROM tasks WHERE request_key=?'),questionKey=db.prepare('SELECT 1 FROM questions WHERE request=?');
       const receipt=db.prepare('UPDATE messages SET receipt=? WHERE id=?');
       for(const session of fresh){
-        insert('sessions',{...session,project_id:project.id,folder:project.folder});
+        insert('sessions',{...session,seen:0,project_id:project.id,folder:project.folder});
         const tasks=new Map(),messages=new Map(),receipts=[];
         for(const {id,...task} of all('tasks','session=?',session.id)){
           const state=taskState[task.state]||task.state,changed=state!==task.state;
@@ -120,6 +120,8 @@ export function relayImportStore(db,ownFile){
             note:changed?task.note??'Imported before it finished in the Relay it came from.':task.note}));
           count.tasks++;
         }
+        // Imported results are history, not new work for the Quest Board's Done column.
+        db.prepare('UPDATE sessions SET seen=? WHERE id=?').run(Math.max(0,...tasks.values()),session.id);
         for(const {id,...message} of all('messages','session=?',session.id)){
           const running=message.state==='running';
           messages.set(id,insert('messages',{...message,task:tasks.get(message.task)??null,receipt:null,submission:null,

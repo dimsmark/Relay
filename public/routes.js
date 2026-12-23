@@ -61,6 +61,15 @@ export const modes=Object.keys(routes);
 export function attachedMode(mode){
   return {claude:'continued',codex:'consult',continued:'continued',consult:'consult',direct:'direct'}[mode]||null;
 }
+// The workflow to preselect when a session opens: a choice made there since its last message, else
+// whoever that message went to, else the fallback (the last choice made anywhere) for a session without one.
+// saved: {mode,last}, where last is the session's newest task when the choice was made.
+export function sessionMode(session,saved,fallback){
+  const last=session?.last_task??null;
+  const mode=saved&&routes[saved.mode]&&(saved.last??null)===last?saved.mode:last!=null?session.last_mode:null;
+  if(session?.claude)return ['codex','consult','direct'].includes(mode)?'codex':'claude';
+  return currentMode(mode||fallback);
+}
 export const requestsCodex=text=>/\n\[\[relay:consult-codex\]\]\s*$/.test(String(text));
 
 // Workflows that included Qwen, and where each of their old stages lives now (null: the stage was

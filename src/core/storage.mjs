@@ -180,9 +180,22 @@ export function openStore(directory, defaultFolder) {
   const projects=()=>db.prepare('SELECT id,name,folder FROM projects ORDER BY name COLLATE NOCASE, folder').all();
   // archived=1: hidden from the session lists until restored (sending a message in it restores it).
   addColumns('sessions',{archived:'INTEGER NOT NULL DEFAULT 0'});
+  // seen: the newest finished task whose result was on screen (the Quest Board's Done column lists the rest).
+  // Everything finished before this column existed counts as seen.
+  if(!columns('sessions').has('seen')){
+    addColumns('sessions',{seen:'INTEGER NOT NULL DEFAULT 0'});
+    db.exec("UPDATE sessions SET seen=coalesce((SELECT max(id) FROM tasks WHERE session=sessions.id AND side=0 AND state='done'),0)");
+  }
+  function markSeen(projectId,sessionId,taskId){
+    if(!db.prepare("SELECT 1 FROM tasks t JOIN sessions s ON s.id=t.session WHERE t.id=? AND t.side=0 AND t.state='done' AND s.id=? AND s.project_id=?").get(taskId,sessionId,projectId))
+      throw Object.assign(new Error('Choose a finished task in this session.'),{status:404});
+    db.prepare('UPDATE sessions SET seen=max(seen,?) WHERE id=?').run(taskId,sessionId);
+  }
   const sessions = (projectId=defaultProject.id,{archived=false}={}) => db.prepare(`SELECT s.*,
       (SELECT state FROM tasks t WHERE t.session=s.id ORDER BY t.id DESC LIMIT 1) AS task_state,
       (SELECT count(*) FROM tasks t WHERE t.session=s.id AND t.state='queued') AS queued,
+      (SELECT id FROM tasks t WHERE t.session=s.id AND t.side=0 ORDER BY t.id DESC LIMIT 1) AS last_task,
+      (SELECT mode FROM tasks t WHERE t.session=s.id AND t.side=0 ORDER BY t.id DESC LIMIT 1) AS last_mode,
       (SELECT parent FROM side_chats c WHERE c.id=s.id) AS side_parent
     FROM sessions s WHERE project_id=? AND archived=? ORDER BY updated DESC`).all(projectId,+!!archived);
   const session = id => db.prepare('SELECT * FROM sessions WHERE id=?').get(id);
@@ -191,7 +204,9 @@ export function openStore(directory, defaultFolder) {
   function questBoard(projectId){
     const cards=db.prepare(cardFields+` WHERE s.archived=0 AND
       (t.state IN ('running','queued') OR (t.state IN ('asking','paused','blocked','waiting_limit')
-       AND t.id=(SELECT max(id) FROM tasks WHERE session=t.session AND side=0)))
+       AND t.id=(SELECT max(id) FROM tasks WHERE session=t.session AND side=0))
+       OR (t.state='done' AND t.id>s.seen
+       AND t.id=(SELECT max(id) FROM tasks WHERE session=t.session AND side=0 AND state<>'cancelled')))
       ORDER BY t.id`).all();
     const progress=db.prepare("SELECT count(*) total,count(*) FILTER(WHERE status='done') done FROM session_todos WHERE session=? AND archived=0");
     for(const card of cards)if(card.state==='running')Object.assign(card,progress.get(card.session));
@@ -1143,7 +1158,7 @@ export function openStore(directory, defaultFolder) {
     claudeSession,claudeAttachment,attachClaude,claudeStarted,finishClaude,agentThread,saveAgentThread,resetAgentThread,agentThreads,
     phonePairing,rememberPhoneAddress,rememberPhoneSession,providerLimits,setProviderLimit,wakeAgent,messagePage,messageControls,
     enqueue,askDirection,enqueueRecovery,recoveryPoint,claimNext,waiting,cancelQueued,holdTask,limitWaits,autoResume,stopWaiting,runningChildren,
-    questBoard,questHistory,questionsFor,questionRounds,openQuestions,askQuestions,saveQuestionDraft,answerQuestions,
+    questBoard,markSeen,questHistory,questionsFor,questionRounds,openQuestions,askQuestions,saveQuestionDraft,answerQuestions,
     decisions,addDecision,updateDecision,removeDecision,lineage,skipStage,addDirection,deliverDirections,claimDirections,editDirection,withdrawDirection,pendingDirections,attachmentInUse,
     beginSnapshot,saveSnapshot,saveCoverage,snapshotOf,snapshotChain,snapshotSummary,markUndone,unfinishedSnapshots,pruneSnapshots,
     sessionTeam,lastTeam,saveSessionTeam,sessionFamily,quietSessions,archiveSession,deleteSession,

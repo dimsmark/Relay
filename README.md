@@ -45,6 +45,7 @@ The **Quest Board** opens by default in desktop windows at least 1150 pixels wid
 | **Needs you** | Open a question or permission request, or see why a task is waiting. |
 | **Running** | Select a task to open its conversation and follow the agent in the Studio. |
 | **Up next** | Check queued work or use **+ To-do** to save a reminder for the current session. Reminders stay on this device and never start an agent. |
+| **Done** | See results you haven't looked at yet. A card leaves when you open its session. |
 
 Open **History** to revisit completed tasks in the selected project. A star, moon, and crown appear in the Studio after 1, 5, and 20 completed tasks respectively.
 

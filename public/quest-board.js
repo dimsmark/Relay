@@ -41,7 +41,7 @@ export function createBoard({api,store,center,onPhone,openSession,switchProject,
   function card(row,index){
     const run=state.blockers.find(r=>r.task===row.id);
     const name=state.projects.find(p=>p.id===row.project)?.name||'';
-    const status=run?.phase||({waiting_limit:'Limit reached',asking:'Question',planned:'Local to-do'})[row.state]||row.state;
+    const status=run?.phase||({waiting_limit:'Limit reached',asking:'Question',planned:'Local to-do',done:'Done'})[row.state]||row.state;
     const progress=row.total?' · '+row.done+'/'+row.total+' session items':'';
     return '<article class="questCard'+(row.session===id?' current':'')+'"><button data-row="'+index+'"><small>'+
       esc(name+' / '+row.title)+'</small><b>'+esc(row.summary||row.title)+'</b><span>'+
@@ -80,15 +80,17 @@ export function createBoard({api,store,center,onPhone,openSession,switchProject,
       actor.classList.toggle('quest-tired',!uncertain&&!!state.accountQuotas?.[agent]?.limits?.some(w=>w.usedPercent>=80&&quotaCovers(w,model)));
     }
     rows=cards.filter(r=>el('questScope').value==='all'||r.project===state.project.id)
+      .sort((a,b)=>(a.finished||0)-(b.finished||0))
       .map(r=>state.quests.approvals?.includes(r.id)?{...r,state:'approval'}:r);
     for(const plan of plans()){
       const session=state.sessions.find(s=>s.id===plan.session);
       if(session)rows.push({...plan,title:session.title});
     }
-    const groups=[[],[],[]];
-    rows.forEach((r,i)=>groups[r.state==='running'?1:['planned','queued'].includes(r.state)?2:0].push(card(r,i)));
-    replace(el('questLanes'),groups.map((items,i)=>'<section><h3>'+['◆  Needs you','●  Running','◷  Up next'][i]+' <span>'+items.length+'</span></h3>'+
-      (items.join('')||'<p>'+['All caught up','No active tasks','Queue is clear'][i]+'</p>')+'</section>').join(''));
+    const groups=[[],[],[],[]];
+    rows.forEach((r,i)=>groups[{running:1,planned:2,queued:2,done:3}[r.state]??0].push(card(r,i)));
+    groups[3].reverse();// newest result first
+    replace(el('questLanes'),groups.map((items,i)=>'<section><h3>'+['◆  Needs you','●  Running','◷  Up next','✓  Done'][i]+' <span>'+items.length+'</span></h3>'+
+      (items.join('')||'<p>'+['All caught up','No active tasks','Queue is clear','Nothing new to review'][i]+'</p>')+'</section>').join(''));
   }
   const trophy=document.createElement('div');trophy.className='questTrophy';el('scene').append(trophy);
   function mode(value){enabled=value;store.set('relay.board',value?'on':'off');draw();}

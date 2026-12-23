@@ -28,10 +28,11 @@ body:not([data-page="studio"]) #questToggle{display:none}
 #questStage .studio-toolbar{flex-wrap:wrap}
 #questStage .scene:not(:fullscreen){max-height:44dvh;height:var(--studio-height,29dvh)}
 #questStage .party{min-width:0}
-#questLanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;flex:1;min-height:180px}
+#questLanes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;flex:1;min-height:180px}
 #questLanes section{padding:0 10px 10px;background:#1e1c26;border:1px solid #373341;border-radius:12px;overflow:auto;--tone:#ffcf83}
 #questLanes section:nth-child(2){--tone:#88dfba}
 #questLanes section:nth-child(3){--tone:#c6afff}
+#questLanes section:nth-child(4){--tone:#8fc7ff}
 #questLanes h3{position:sticky;top:0;background:#1e1c26;color:var(--tone);padding:13px 2px;margin:0;font-size:14px}
 #questLanes h3 span{float:right}
 #questLanes p{color:#aca6bc;font-size:13px}

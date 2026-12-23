@@ -883,6 +883,14 @@ const server=http.createServer(async(req,res)=>{
       const result=store.archiveSession(project.id,sessionId,data.archived);
       return send(200,{ok:true,archived:data.archived,stopped:stopped+result.stopped});
     }
+    if(name==='/api/session/seen'){
+      // The result of this finished task was on screen: its card leaves the Quest Board's Done column.
+      const project=selectedProject(data.project);
+      const sessionId=projectSession(typeof data.session==='string'?data.session:'',project).id;
+      if(!Number.isSafeInteger(data.task))throw issue(400,'Choose a finished task.');
+      store.markSeen(project.id,sessionId,data.task);
+      return send(200,{ok:true});
+    }
     if(name==='/api/session/rename'){
       // Archived sessions can be renamed too. The new title is kept: nothing renames a session afterwards.
       const project=selectedProject(data.project);
