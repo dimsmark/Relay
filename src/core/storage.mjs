@@ -398,7 +398,7 @@ export function openStore(directory, defaultFolder) {
       const row=insertTask.run(requestKey,id,text,mode,access,JSON.stringify(settings),now,null,null,'new',0,null,attachmentJSON(attachments));
       const taskId=Number(row.lastInsertRowid);
       db.prepare('UPDATE tasks SET root=?,side=?,alongside=? WHERE id=?').run(taskId,+!!side,
-        !side&&Array.isArray(alongside)?JSON.stringify(alongside.filter(Number.isSafeInteger).slice(0,4)):null,taskId);
+        !side&&Array.isArray(alongside)?JSON.stringify(alongside.filter(Number.isSafeInteger)):null,taskId);
       return {task:taskId,session:id,side:!!side};
   }
   // "Ask now" on a follow-up that is still waiting for the running task's next turn: withdraw it from
@@ -637,13 +637,18 @@ export function openStore(directory, defaultFolder) {
   // kinds: which kinds have a free slot ({main, side}); the queue counts each kind separately.
   // Whether a side chat (side-chats.mjs) already has a question running.
   const sideChatBusy=session=>!!db.prepare("SELECT 1 FROM side_chats c JOIN tasks t ON t.session=c.id WHERE c.id=? AND t.state='running' LIMIT 1").get(session);
-  function claimNext(busy=[],{main=true,side=true}={}){
+  function claimNext(busy=[],{main=true,side=true,only=null,alongside=[]}={}){
     db.exec('BEGIN IMMEDIATE');
     try{
       const select="SELECT t.id,t.session,t.text,t.mode,t.access,t.settings,t.root,t.parent,t.kind,t.start_step,t.override,t.attachments,t.side,t.alongside,s.project_id AS projectId,s.folder FROM tasks t JOIN sessions s ON s.id=t.session WHERE state='queued' ORDER BY t.id";
       let task;
       const used=busy.map(b=>({...b,key:pathKey(b.folder)})),waitingSessions=new Set();
       for(const candidate of db.prepare(select).iterate()){
+        // Send now selects one existing row without letting it overtake its own session.
+        if(only!==null&&candidate.id!==only){
+          if(!candidate.side)waitingSessions.add(candidate.session);
+          continue;
+        }
         // A side chat is one conversation: its next question waits for the previous answer (different side
         // chats, and Ask-now questions in a main conversation, still run side by side).
         if(candidate.side){if(side&&!sideChatBusy(candidate.session)){task=candidate;break;}continue;}
@@ -651,7 +656,7 @@ export function openStore(directory, defaultFolder) {
         if(waitingSessions.has(candidate.session))continue;
         waitingSessions.add(candidate.session);
         if(used.length){
-          const key=pathKey(candidate.folder),approved=json(candidate.alongside,[])||[];
+          const key=pathKey(candidate.folder),approved=only===null?(json(candidate.alongside,[])||[]):alongside;
           const peers=used.filter(u=>u.projectId===candidate.projectId);
           if(used.some(u=>u.projectId!==candidate.projectId&&overlaps(u.key,key)))continue;
           if(peers.some(u=>!u.session||u.session===candidate.session||

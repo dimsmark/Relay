@@ -278,3 +278,24 @@ test('more left-out files than a note names: the manifest has every one, and the
   assert.equal(names(omittedForAgent(many, '', null)).length, 3000);
   assert.equal(names(omittedNote(some, 'game', null)).length, 25);
 });
+
+test('intervening in Build together redirects both active lanes',async t=>{
+  const f=fixture(t),{task,session}=f.add('Change both files'),answer=team();
+  let started=0;
+  await f.run(async call=>{
+    if(call.stage==='Investigate'&&++started<=2){
+      if(started===2){
+        f.db.addDirection(call.job.projectId,session,task,'Check both files before editing');
+        call.job.steer();
+      }
+      await sleep(30);
+      call.signal.throwIfAborted();
+      throw Error('Expected lane interruption');
+    }
+    return answer(call);
+  });
+  assert.equal(f.db.task(task).state,'done');
+  assert.equal(started,4);
+  for(const row of f.runs.slice(2,4))assert.match(row.prompt,/Check both files before editing/);
+  assert.equal(f.db.messages(session).filter(m=>m.state==='interrupted').length,2);
+});

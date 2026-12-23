@@ -1194,6 +1194,13 @@ const server=http.createServer(async(req,res)=>{
         queue.running.filter(j=>!j.side&&j.projectId===project.id&&data.alongside.includes(j.id)).map(j=>j.id):null});
       dispatch();return send(202,result);
     }
+    if(name==='/api/send-now'){
+      const project=selectedProject(data.project),task=projectTask(project,data.task);
+      const result=queue.sendNow(task,{extra:data.extra===true,dailyLimit:dailyLimitSet(currentSettings()),
+        alongside:Array.isArray(data.alongside)?data.alongside.filter(Number.isSafeInteger):[]});
+      if(result.blocked)throw issue(409,result.blocked);
+      return send(result.started?202:200,result);
+    }
     if(name==='/api/unqueue'){
       const project=selectedProject(data.project);
       if(!Number.isSafeInteger(data.task)||!store.cancelQueued(project.id,data.task))throw issue(409,'This message is no longer waiting.');
@@ -1232,6 +1239,15 @@ const server=http.createServer(async(req,res)=>{
       // Toggle: the task pauses after its current stage; asking again before then cancels the pause.
       active.pauseRequested=data.pause!==false;return send(200,{ok:true,pausing:active.pauseRequested});
     }
+    if(name==='/api/direction'&&data.action==='intervene'){
+      const project=selectedProject(data.project);
+      projectSession(data.id,project);
+      const active=queue.find(data.task);
+      if(!active||active.session!==data.id||active.side||active.ctrl.signal.aborted||
+        !store.lineage(active.id).some(m=>m.id===data.message&&m.stage==='Direction'&&!m.delivered))
+        throw issue(409,'This follow-up is no longer waiting on the running task.');
+      return send(200,{steering:active.steer?.()===true});
+    }
     if(name==='/api/direction'&&data.action==='ask'){
       // Ask a waiting follow-up now, as a side question to one agent, instead of at the task's next turn.
       const project=selectedProject(data.project);
@@ -1260,8 +1276,10 @@ const server=http.createServer(async(req,res)=>{
       if(queue.find(data.task)?.acceptingMessages===false)throw issue(409,'This task is finishing. Your message is still in the composer; send it again once the task finishes.');
       const message=store.addDirection(project.id,data.id,data.task,text,attachments,requestKey);
       const active=queue.find(data.task);
-      const urgent=data.immediate===true || /^\s*(?:stop\b|wait\b|cancel\b|no[,!\s]|actually\b|correction\b|don't\b|do not\b)/i.test(text);
-      const steering=urgent && active?.steer?.()===true;
+      const urgent=data.immediate===true || active?.mode==='collaborate' && /^\s*(?:stop\b|wait\b|cancel\b|no[,!\s]|actually\b|correction\b|don't\b|do not\b)/i.test(text);
+      // Retrying an acknowledged direction must not interrupt a later turn.
+      const steering=urgent && !!active && !active.ctrl.signal.aborted &&
+        store.lineage(active.id).some(m=>m.id===message&&!m.delivered) && active.steer?.()===true;
       const resumed=!active?store.continueCollaboration(project.id,data.task,message):null;
       if(resumed)dispatch();
       return send(201,{ok:true,message,steering,resumed});

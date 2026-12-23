@@ -42,6 +42,8 @@ body:not([data-page="studio"]) #questToggle{display:none}
 .questCard button,#questHistory div button{display:grid;gap:7px;width:100%;text-align:left;background:none;color:#eeeaf7;border:none;padding:12px;overflow-wrap:anywhere;font-size:13px;cursor:pointer}
 .questCard small,.questCard span{color:#c3bbd3;font-size:12px}
 .questCard span{color:var(--tone)}
+#questLanes .questCard [data-send-now]{color:var(--tone);border-top:1px solid #423d50;font-weight:600;padding:8px 12px}
+#questLanes .questCard [data-send-now]:hover{background:#39334a}
 .questCard progress{width:100%;accent-color:var(--tone);height:6px}
 #questHistory{width:min(640px,90vw);max-height:78dvh;overflow:auto}
 #questHistory form button{float:right}

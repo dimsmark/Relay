@@ -173,6 +173,7 @@ export async function runTask(store, job, adapters=providers) {
     if (!job.collaborationTurn&&(stage.parallel || stage.role==='integrate')) {
       job.step=index;job.stepStarted=Date.now();job.phase='Starting';job.agent=stage.parallel?stage.parallel[0]:'relay';
       const result=await runPairStage(store,job,{session,stages,index,lineage,decisions,notes,profile,adapters,requested});
+      if(result==='steered')continue;
       if(result!=='next')return result;
       index++;
       continue;
@@ -374,11 +375,20 @@ export async function runTask(store, job, adapters=providers) {
       return true;
     };
     const measured=measuredCalls(store,id,rates,{mode:job.mode,stage:stage.stage,step:index,repairRound:job.repairRound||0,reason:job.kind||'stage',contextTrial});
+    // Interrupt only this invocation. The task retains its slot and restore point.
+    const interrupt=!job.side&&!job.collaborationTurn?new AbortController():null;
+    const signal=interrupt?AbortSignal.any([job.ctrl.signal,interrupt.signal]):job.ctrl.signal;
+    if(interrupt)job.steer=()=>{
+      if(signal.aborted||!lineageOf().some(m=>m.stage==='Direction'&&!m.delivered))return false;
+      job.phase='Picking up your correction';
+      interrupt.abort();
+      return true;
+    };
     const run=(text,reason)=>{
       const base=thread?.totals, baseId=thread?.id;
       return measured(adapters[agent],{agent,model,modelOptions:job.settings[agent+'Options']||{},folder:session.folder,prompt:text,edits,access,images,continuation,
       ...(thread?{thread:{id:thread.id},onThread:threadId=>{if(thread.id!==threadId){thread.id=threadId;thread.base=null;thread.logStart=0;}}}:{}),
-      onSession:nativeId=>store.claudeStarted(job.session,nativeId),signal:job.ctrl.signal,timeouts:timeoutsFrom(job.settings),
+      onSession:nativeId=>store.claudeStarted(job.session,nativeId),signal,timeouts:timeoutsFrom(job.settings),
       // Permission requests from this run go to the user (permissions.mjs; server sets job.permissions).
       permissions:job.permissions?{broker:job.permissions,meta:{message:id,task:job.id??null,session:job.session,project:job.projectId??null}}:null,
       onUpdate:(value,phase)=>{partial=value;job.phase=phase;store.progress(id,value,phase);job.onProgress?.();},
@@ -394,7 +404,7 @@ export async function runTask(store, job, adapters=providers) {
       catch(e){
         // Retried automatically only when the resume failed before Codex reported a thread or any work (for
         // example its saved session is gone), and only once. The retry starts a fresh thread with the full prompt.
-        if(agent!=='codex'||!thread?.resumed||!e.beforeWork||e.providerLimit||job.ctrl.signal.aborted){await keepThread();throw e;}
+        if(agent!=='codex'||!thread?.resumed||!e.beforeWork||e.providerLimit||signal.aborted){await keepThread();throw e;}
         Object.assign(thread,{id:null,resumed:false,reason:'resume-failed',lastReset:'resume-failed',base:null,totals:null,turns:1,logStart:0});
         store.relayNote?.(job.session,job.id??null,null,'Note','Codex started fresh: '+freshReasons['resume-failed']+'. Relay is running this turn again from its saved conversation, shortened to fit the prompt if long; nothing from the failed attempt ran.');
         try{const out=await run(fullPrompt+text.slice(prompt.length),'resume-fallback');await commitThread();return out;}
@@ -404,7 +414,7 @@ export async function runTask(store, job, adapters=providers) {
     let text;
     try {
       text=await call(prompt);
-      job.ctrl.signal.throwIfAborted();
+      signal.throwIfAborted();
       // A reply that ends with a question request parks the task before any structure check: the
       // stage is not finished, it is waiting for the user.
       let ask=tracked?readQuestions(text):{found:false};
@@ -412,7 +422,7 @@ export async function runTask(store, job, adapters=providers) {
         job.phase='Fixing its questions';
         store.progress(id,text,job.phase);
         text=await call(prompt+'\n\nYour previous reply ended with a relay-questions block that Relay could not use because '+ask.problem+'.\nPrevious reply:\n'+text.slice(0,8000)+'\n\nReply again in full: either end with one valid relay-questions block, or leave it out and complete the stage with stated assumptions.');
-        job.ctrl.signal.throwIfAborted();
+        signal.throwIfAborted();
         ask=readQuestions(text);
       }
       if(ask.found){
@@ -448,7 +458,7 @@ export async function runTask(store, job, adapters=providers) {
           store.progress(id,text,job.phase);
           const repair=prompt+'\n\nYour previous draft could not be handed off because '+problems.join('; ')+'.\nPrevious draft:\n'+text.slice(0,8000)+'\n\nRewrite the complete response now using the required headings'+(stage.role==='assign'?' and a fenced relay-assignments block that gives at least one agent files to change. If the request does not say what to change, do not invent work: leave the block out and say what is missing, and Relay will stop here for the user’s direction':'')+'.';
           text=await call(repair);
-          job.ctrl.signal.throwIfAborted();
+          signal.throwIfAborted();
           // A rewrite is not a second chance to ask: any question block becomes plain text.
           const again=tracked?readQuestions(text):{found:false};
           if(again.found)text=[again.body.trim(),again.questions?questionsMarkdown(again.questions):''].filter(Boolean).join('\n\n');
@@ -465,6 +475,11 @@ export async function runTask(store, job, adapters=providers) {
       store.setProviderLimit?.(agent,null);
     } catch(e) {
       const stopped=job.ctrl.signal.aborted;
+      if(interrupt?.signal.aborted&&!stopped){
+        store.finish(id,'interrupted',partial,'Interrupted for your correction. Changes already made are kept.');
+        followingUp=true;
+        continue;
+      }
       if(job.collaborationTurn&&job.steered&&!job.parentSignal.aborted){
         store.finish(id,'interrupted',partial,job.steerReason||'Continuing with your new message. Changes already made are kept.');
         return 'steered';
@@ -477,6 +492,7 @@ export async function runTask(store, job, adapters=providers) {
       store.finish(id,stopped?'stopped':'error',partial,stopped?'Stopped by you.':e.message+threadHint);
       return stopped?'stopped':'error';
     } finally {
+      if(interrupt)delete job.steer;
       contextArchive?.close();
     }
     if(job.collaborationTurn)return 'done';

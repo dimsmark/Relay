@@ -181,3 +181,49 @@ test('read-only work shares a slot pool without disabling writer undo',async t=>
   assert.ok(g.started(extra.task));
   q.close();await done;
 });
+
+test('Send now starts only the selected row once and keeps its prompt and attachments',async t=>{
+  const f=fixture(t),p=f.project('A'),g=gated();
+  const q=createQueue(f.db,g.execute,null,{limit:()=>1});
+  const first=f.add(p,'busy',{access:'project'}),older=f.add(p,'older',{access:'project'});
+  const files=[{name:'example.png',path:'relay-attachments/example.png'}];
+  const selected=f.add(p,'selected',{access:'project',attachments:files,mode:'claude'});
+  const done=q.drain(),start=options=>q.sendNow(f.db.task(selected.task),options);
+  const prompt=start();
+  assert.equal(prompt.extra,true);
+  assert.deepEqual(prompt.peers.map(j=>j.id),[first.task]);
+  assert.equal(f.db.task(selected.task).state,'queued');
+  assert.equal(f.db.sharedChanges(first.task),false);
+  const approval={extra:true,alongside:[first.task]};
+  assert.ok(start({...approval,dailyLimit:true}).blocked);
+  assert.ok(start(approval).started);
+  assert.ok(start(approval).blocked);
+  assert.deepEqual([...g.running],[first.task,selected.task]);
+  assert.equal(f.db.task(older.task).state,'queued');
+  assert.deepEqual(q.find(selected.task).attachments,files);
+  assert.equal(q.find(selected.task).agent,'claude');
+  assert.deepEqual(f.db.messages(selected.session).map(m=>m.text),['selected']);
+  assert.ok(f.db.sharedChanges(first.task)&&f.db.sharedChanges(selected.task));
+  q.close();await done;await tick();
+});
+
+test('Send now rechecks peers, pauses, session order and cancellation',async t=>{
+  const f=fixture(t),p=f.project('A'),g=gated();
+  let held=false;
+  const q=createQueue(f.db,g.execute,null,{limit:()=>3,held:()=>held});
+  const a=f.add(p,'first',{access:'project'}),b=f.add(p,'second',{access:'project'});
+  const c=f.add(p,'third',{access:'project'}),d=f.add(p,'fourth',{sessionId:c.session});
+  const done=q.drain(),start=(row,alongside=[])=>q.sendNow(f.db.task(row.task),{alongside});
+  assert.ok(start(c).confirm);
+  assert.ok(start(d).blocked);
+  held=true;assert.ok(start(b,[a.task]).blocked);held=false;
+  assert.ok(start(b,[a.task]).started);
+  assert.ok(start(c,[a.task]).confirm);
+  assert.equal(f.db.task(c.task).state,'queued');
+  assert.ok(f.db.cancelQueued(p.id,c.task));
+  assert.ok(start(c).blocked);
+  assert.ok(start(d).started);
+  const same=f.add(p,'followup',{sessionId:a.session});
+  assert.ok(start(same).blocked);
+  q.close();await done;await tick();
+});

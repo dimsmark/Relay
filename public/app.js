@@ -291,11 +291,11 @@ $('#teamSetupForm').onsubmit=async e=>{
 };
 
 function alertMsg(msg=''){$('#alert').hidden=!msg;$('#alert').textContent=msg;}
-async function api(url,data){
+async function api(url,data,scope=projectId){
   if(url==='restart')await window.relayDraftBackup?.flush();
   const endpoint=new URL('/api/'+url,location.origin);
-  if(projectId)endpoint.searchParams.set('project',projectId);
-  const res=await fetch(endpoint,data===undefined?{signal:AbortSignal.timeout(15000)}:{method:'POST',...(onPhone?{signal:AbortSignal.timeout(20000)}:{}),headers:{'Content-Type':'application/json','X-Relay-Token':state?.token||''},body:JSON.stringify({...data,project:projectId})});
+  if(scope)endpoint.searchParams.set('project',scope);
+  const res=await fetch(endpoint,data===undefined?{signal:AbortSignal.timeout(15000)}:{method:'POST',...(onPhone?{signal:AbortSignal.timeout(20000)}:{}),headers:{'Content-Type':'application/json','X-Relay-Token':state?.token||''},body:JSON.stringify({...data,project:scope})});
   const json=await res.json();if(!res.ok)throw Object.assign(Error(json.error||'Request failed.'),{status:res.status,data:json});return json;
 }
 const checkPaths=createPathLinks(api);
@@ -543,8 +543,9 @@ function updateComposer(){
   $('#stop').textContent='View running task';
   const direct=$('#newTask'),canDirect=!!(id&&openChain());
   $('#directionToggle').hidden=!canDirect;
-  $('#immediateDirectionToggle').hidden=!target||target.mode!=='collaborate';
-  if($('#immediateDirectionToggle').hidden)$('#immediateDirection').checked=false;
+  const live=!!target&&target.latest.state==='running'&&active?.id===target.latest.id&&!active.stopping&&active.agent!=='relay';
+  $('#intervene').hidden=!live;
+  $('#intervene').disabled=!live||pending||attach.uploading;
   if(!canDirect)direct.checked=false;
   const asDirection=!!target;
   document.body.classList.toggle('directing',asDirection);
@@ -554,10 +555,9 @@ function updateComposer(){
   showOverlap(peers,access==='read');
   const queues=!asDirection&&(peers.length?state.hold||state.slots.used>=state.slots.limit:active||state?.startsNow===false);
   $('#sendLabel').textContent=peers.length&&access!=='read'?'Choose…':queues?'Queue task':'Send';
-  const live=asDirection&&mode==='collaborate'&&active?.session===id;
-  $('#send').title=live?'Steer the team now. Relay interrupts the active turns and continues with your message.':asDirection?'Add to this task; pending messages are included together in its next agent turn.':'Start a separate task.';
+  $('#send').title=asDirection?'Add to this task; pending messages are included together in its next agent turn.':'Start a separate task.';
   const conversationalAnswer=asDirection&&mode==='collaborate'&&['asking','error','interrupted','blocked'].includes(target.latest.state);
-  $('#prompt').placeholder=live?'Talk to the team or change direction…':conversationalAnswer?'Reply here to continue the work…':asDirection?(recoverableStates.includes(target.latest.state)?'Add context for when you resume or retry this task…':'Add to the current task. Messages are picked up together after the current turn…'):'Describe what you want done…';
+  $('#prompt').placeholder=live?'Send a follow-up, or choose Intervene to change direction now…':conversationalAnswer?'Reply here to continue the work…':asDirection?(recoverableStates.includes(target.latest.state)?'Add context for when you resume or retry this task…':'Add to the current task. Messages are picked up together after the current turn…'):'Describe what you want done…';
   $('#send').disabled=pending||sessionActionBusy||!state||attach.uploading;
   // Ask now: while this session's task runs, a read-only question to one agent starts next to it
   // instead of waiting for the task's next turn. Not in attached Claude sessions (one saved session).
@@ -1205,6 +1205,7 @@ function taskCard(){
     (multi&&!state.active.stopping?'<button type="button" class="button" data-pause="'+(state.active.pausing?'cancel':'pause')+'" title="'+(state.active.pausing?'Keep going after this stage':'Pause after the current stage finishes')+'">'+(state.active.pausing?'Keep going':'Pause')+'</button>':'')+
     (multi?'<button type="button" class="button" data-direct>Add direction</button>':'')+
     '<button type="button" class="button danger" data-stop'+(state.active.stopping?' disabled':'')+'>'+(state.active.stopping?'Stopping…':'Stop')+'</button>';
+  else if(queued)actions='<button type="button" class="button primary" data-send-now="'+t.id+'">Send now</button>';
   else if(t.state==='asking')actions='<p class="pausenote">'+esc(agentName(point?.stage.agent||lastAuthor(chain))+' asked questions and is waiting. The stage continues once you send your answers.')+'</p>'+(openRequest()?'<button type="button" class="button primary" data-open-questions>Answer questions</button>':'');
   else if(point&&t.state==='waiting_limit'&&!(pairWork&&!isSharedWork(pairWork)))actions='<p class="pausenote">'+esc(waitText(t,point))+' Nothing of '+esc(point.stage.stage)+' ran yet; earlier stages are kept.</p>'+
     '<div class="recover">'+wakeButtons(t.wait?.agent)+'<button type="button" class="button'+(t.waitStatus?.ready?' primary':'')+'" data-recover="limit" title="Run '+esc(point.stage.stage)+' if the limit has reset. If it hasn’t, the task keeps waiting.">Resume at '+esc(point.stage.stage)+'</button>'+
@@ -1253,6 +1254,7 @@ function taskCard(){
   let now='';
   if(running)now=(multi&&!state.active.stopping?'<button type="button" class="button" data-pause="'+(state.active.pausing?'cancel':'pause')+'" title="'+(state.active.pausing?'Keep going after this stage':'Pause after the current stage finishes')+'">'+(state.active.pausing?'Keep going':'Pause')+'</button>':'')+
     '<button type="button" class="button danger" data-stop'+(state.active.stopping?' disabled':'')+'>'+(state.active.stopping?'Stopping…':'Stop')+'</button>';
+  else if(queued)now=actions;
   else if(t.state==='asking'&&openRequest())now='<button type="button" class="button primary" data-open-questions>Answer questions</button>';
   else if(point&&t.state==='waiting_limit'&&!(pairWork&&!isSharedWork(pairWork)))now=t.waitStatus?.ready?'<button type="button" class="button primary" data-recover="limit">Resume at '+esc(point.stage.stage)+'</button>':'';
   else if(point&&t.state==='paused'&&!(pairWork&&!isSharedWork(pairWork)))now='<button type="button" class="button primary" data-recover="resume">Resume at '+esc(point.stage.stage)+'</button>';
@@ -1274,6 +1276,8 @@ function taskCard(){
 }
 $('#taskdetails').addEventListener('input',e=>{if(e.target.id==='retryModel')e.target.dataset.typed='1';});
 async function taskAction(e){
+  const start=e.target.closest('[data-send-now]');
+  if(start)return sendQueued(start,Number(start.dataset.sendNow));
   const resolve=e.target.closest('[data-resolve-merge]');if(resolve){mergeResolver.open(Number(resolve.dataset.resolveMerge));return;}
   const openDetails=e.target.closest('[data-open-details]');
   if(openDetails){if(sheetView()==='details'&&!openDetails.dataset.openDetails)closeSheet();else openSheet('details',{opener:openDetails,health:openDetails.dataset.openDetails==='health'});return;}
@@ -1537,7 +1541,7 @@ $('#questioncard').addEventListener('click',async e=>{
 /* ---------- Conversation ---------- */
 const feed=$('#feed');
 const center=$('#studio .center');
-const board=createBoard({api,store,center,onPhone,openSession,switchProject,
+const board=createBoard({api,store,sendQueued,center,onPhone,openSession,switchProject,
   answer:()=>openSheet('questions'),feature:task=>{studioSelection.set(projectId,task);sceneState();},
   focus:setStudioFocus,notify:toast,layout:active=>{if(active)openSide(false,false);restoreStudioHeight();}});
 const columns=$('#agentColumns');
@@ -1710,6 +1714,7 @@ function messageHTML(m,collapsible,from,shared){
     (from?'<button type="button" class="turn-link" data-goto-msg="'+from.id+'">← From '+esc(agentName(from.author))+'</button>':'')+
     (m.access&&m.author!=='user'&&m.author!=='qwen'?'<span class="tag acc '+m.access+'">'+esc(accessLabels[m.access]||m.access)+'</span>':'')+
     (editable?'<button type="button" class="linkbtn dirbtn" data-edit-dir="'+m.id+'">Edit</button><button type="button" class="linkbtn dirbtn" data-withdraw-dir="'+m.id+'">Withdraw</button>':'')+
+    (editable&&state?.active?.id===m.task&&state.active.agent!=='relay'?'<button type="button" class="linkbtn dirbtn" data-intervene="'+m.id+'" data-task="'+m.task+'" title="Interrupt the current turn to apply this follow-up now">Intervene</button>':'')+
     (editable&&askNow?'<button type="button" class="linkbtn dirbtn" data-ask-dir="'+m.id+'" data-agent="'+askAgent+'" title="Take this out of the task and ask '+esc(agentName(askAgent))+' now, read-only, next to the running work">Ask '+esc(agentName(askAgent))+' now</button>':'')+
     (receipt?'<button type="button" class="linkbtn dirbtn" data-goto-msg="'+receipt.id+'" title="Show the agent turn that received this message">View turn</button>':'')+
     '<time>'+esc(time(m.created))+'</time>'+(people[m.author]&&m.state==='done'&&m.text?'<button type="button" class="copy" data-reply="'+m.id+'" title="Reply to this message">Reply</button>':'')+'<button type="button" class="copy" data-copy-msg="'+m.id+'" title="Copy message">Copy</button></div>';
@@ -1813,6 +1818,16 @@ $('#messages').addEventListener('click',async e=>{
 $('#messages').addEventListener('click',async e=>{
   const go=e.target.closest('[data-goto-msg]');if(go){reveal(Number(go.dataset.gotoMsg));return;}
   const act=e.target.closest('[data-open-activity]');if(act){openSheet('details',{opener:act,activity:true});const log=$('#taskdetails [data-side-task="'+Number(act.dataset.openActivity)+'"]');if(log){log.open=true;log.scrollIntoView({block:'nearest'});}return;}
+  const intervene=e.target.closest('[data-intervene]');
+  if(intervene){
+    intervene.disabled=true;
+    try{
+      const result=await api('direction',{action:'intervene',id,task:Number(intervene.dataset.task),message:Number(intervene.dataset.intervene)});
+      toast(result.steering?'Interrupting the current turn. Changes already made are kept.':'Follow-up still pending. No active turn could be interrupted.');
+    }catch(err){alertMsg(err.message);}
+    finally{intervene.disabled=false;await refresh();}
+    return;
+  }
   const askDir=e.target.closest('[data-ask-dir]');
   if(askDir){
     askDir.disabled=true;
@@ -2306,15 +2321,36 @@ $('#roadmapNav').onclick=openRoadmap;
 openSide(!matchMedia('(max-width:1100px)').matches&&store.get('relay.side')!=='closed');
 
 /* ---------- Queue, sidebar and history ---------- */
+async function sendQueued(button,task,scope=projectId){
+  button.disabled=true;
+  try{
+    let approval={};
+    for(;;){
+      const result=await api('send-now',{task,...approval},scope);
+      if(result.started){toast('Queued task started.');return;}
+      if(!result.confirm)throw Error('Could not start this task.');
+      const notes=[];
+      if(result.peers.length){
+        notes.push('Running in this project\n'+result.peers.map(j=>agentName(j.agent)+' · '+j.text).join('\n'),overlapWarning);
+      }
+      if(result.extra)notes.push('All slots are busy. Start one extra task this time? Your settings will stay the same.');
+      if(!confirm(['Send this queued task now?',...notes].join('\n\n')))return;
+      approval={alongside:result.peers.map(j=>j.id),extra:result.extra};
+    }
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;await refresh();}
+}
 function renderQueue(){
   const items=state.waiting||[],list=$('#waitingList');
   $('#waiting').hidden=!items.length;
   const key=JSON.stringify(items);
   if(list.dataset.key===key)return;list.dataset.key=key;
   $('#waitingCount').textContent=String(items.length);
-  list.innerHTML=items.map(item=>'<li><span class="qpos">'+(item.position?'#'+item.position:'')+'</span><div><span class="queueText">'+esc(item.kind&&item.kind!=='new'?'Recovery: '+item.kind+' · '+item.text:item.text)+'</span><small>'+esc((routes[item.mode]?.label||item.mode)+' · '+item.title)+'</small></div><button type="button" class="linkbtn" data-cancel="'+item.id+'">Remove</button></li>').join('');
+  list.innerHTML=items.map(item=>'<li><span class="qpos">'+(item.position?'#'+item.position:'')+'</span><div><span class="queueText">'+esc(item.kind&&item.kind!=='new'?'Recovery: '+item.kind+' · '+item.text:item.text)+'</span><small>'+esc((routes[item.mode]?.label||item.mode)+' · '+item.title)+'</small></div><button type="button" class="linkbtn" data-send-now="'+item.id+'">Send now</button><button type="button" class="linkbtn" data-cancel="'+item.id+'">Remove</button></li>').join('');
 }
 $('#waitingList').onclick=async e=>{
+  const start=e.target.closest('[data-send-now]');
+  if(start)return sendQueued(start,Number(start.dataset.sendNow));
   const button=e.target.closest('[data-cancel]');if(!button)return;
   button.disabled=true;
   try{await api('unqueue',{task:Number(button.dataset.cancel)});}catch(error){alertMsg(error.message);}
@@ -2688,13 +2724,14 @@ async function refresh(){
 // the open task as a follow-up, or a new task. Quotes go first, as Markdown block quotes with their source.
 // The same message retried after a network error keeps its submission key, so it is accepted once.
 const newKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-async function deliver({text,attachments,quoted,ask=null,alongside}){
+async function deliver({text,attachments,quoted,ask=null,alongside,immediate=false}){
   const target=ask?null:messageTarget(text),mention=mentionOf(text),body=mention?stripMention(text):text;
   if(mention&&!body&&!attachments.length)throw new Error(target?'Write your message after the agent name.':'Write your message after @'+mention+'.');
   const sendText=quoteText(quoted,agentName)+body;
   const payload=ask?{id,text:sendText,mode:ask,access:'read',side:true,attachments}:target?{id,task:target.latest.id,text:sendText,attachments}:{id,text:sendText,mode:mention||modeSelect.value,access:accessSelect.value,attachments};
   if(!target&&!ask)payload.alongside=alongside;
-  if(target)payload.immediate=$('#immediateDirection').checked;
+  if(immediate&&(!target||target.latest.id!==state.active?.id))throw Error('The running task changed. Check the session before sending.');
+  if(target)payload.immediate=immediate;
   if(!id&&!ask&&!target)payload.team=newSessionTeam();
   const signature=JSON.stringify([projectId,id,text,attachments,quoted,ask,payload.immediate]);
   const attemptKey='relay.submission.'+projectId+'.'+(id||'new');
@@ -2713,15 +2750,16 @@ async function deliver({text,attachments,quoted,ask=null,alongside}){
   if(attempt.payload.team)store.set(teamDraftKey(),null);
   store.set(attemptKey,null);
   submission=null;
-  $('#immediateDirection').checked=false;
+  if(data.steering)toast('Interrupting the current turn. Changes already made are kept.');
+  else if(attempt.payload.immediate)toast('Correction sent. No active turn could be interrupted.');
   return {direction:attempt.endpoint==='direction'||!!ask,session:data.session};
 }
 $('#composer').onsubmit=async e=>{
   e.preventDefault();if(pending||sessionActionBusy||!state)return;const input=$('#prompt'),draft=input.value,text=draft.trim();
-  const ask=e.submitter?.dataset.ask||null;
+  const ask=e.submitter?.dataset.ask||null,immediate=e.submitter?.id==='intervene';
   if(attach.uploading){alertMsg('Wait for the attachments to finish uploading.');return;}
   const attachments=attach.ready(),quoted=quotes.slice();
-  if(!text&&!attachments.length){input.focus();if(quoted.length)alertMsg('Write your reply to the quoted text.');return;}
+  if(!text&&!attachments.length){input.focus();if(immediate)alertMsg('Type your correction, then choose Intervene.');else if(quoted.length)alertMsg('Write your reply to the quoted text.');return;}
   const peers=ask||messageTarget(text)?[]:projectPeers();
   const choice=e.submitter?.dataset.overlap;
   if(peers.length&&accessSelect.value!=='read'&&(!choice||overlapChoice!==peerKey(peers))){
@@ -2731,7 +2769,7 @@ $('#composer').onsubmit=async e=>{
   const version=sessionVersion,from=draftKey(),attachedFrom=attachKey(),quotedFrom=quoteKey(),modeFrom=modeKey();
   pending=true;alertMsg();updateComposer();
   try{
-    const sent=await deliver({text,attachments,quoted,ask,alongside});
+    const sent=await deliver({text,attachments,quoted,ask,alongside,immediate});
     if(ask)toast(agentName(ask)+' is answering it now, read-only.');
     store.set(from,null);store.set(quotedFrom,null);if(!ask)store.set(modeFrom,null);
     if(version===sessionVersion){

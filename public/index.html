@@ -130,7 +130,7 @@
             <label class="selectlabel copt"><span class="sr">Permissions</span><select id="access" aria-label="Agent permissions"><option value="full">Full access</option><option value="project">Project edits</option><option value="read">Read only</option></select></label>
             <span class="kbd copt" aria-hidden="true">Ctrl ↵</span>
           <label id="directionToggle" class="dirtoggle" hidden title="Start a separate task instead of adding to the current work"><input type="checkbox" id="newTask"><span>Separate task</span></label>
-          <label id="immediateDirectionToggle" class="dirtoggle" hidden title="Interrupt running agents to apply this correction now. Ordinary additions wait for the next turn."><input type="checkbox" id="immediateDirection"><span>Apply immediately</span></label>
+          <button type="submit" class="button" id="intervene" hidden title="Interrupt the current turn and continue with your correction. Changes already made are kept.">Intervene</button>
             <button type="button" id="stop" class="button danger" hidden>Stop</button>
             <span class="askgroup" hidden><button class="button asknow" type="submit" data-ask="codex">Ask Codex now</button><button class="button asknow" type="submit" data-ask="claude">Ask Claude now</button></span>
             <button class="send" id="send"><i data-icon="play"></i><span id="sendLabel">Run</span></button>

@@ -223,12 +223,22 @@ async function runLanes(store, job, lanes, context) {
   const stopAll = () => { for (const l of lanes) l.ctrl.abort(); };
   job.ctrl.signal.addEventListener('abort', stopAll, {once: true});
   job.sequentialNote = job.sequential && lanes.length > 1 ? 'One at a time: a daily spending limit is set (Settings), so the agents take turns.' : null;
-  const run = lane => job.scopeStop ? {agent: lane.agent, state: 'stopped'} : laneTurn(store, job, {...context, lane, plan, work});
+  let redirected=false;
+  job.steer=()=>{
+    if(redirected||job.scopeStop||job.ctrl.signal.aborted||!store.pendingDirections(job.id))return false;
+    redirected=true;
+    job.phase='Picking up your correction';
+    for(const lane of lanes)lane.redirected=true;
+    stopAll();
+    return true;
+  };
+  const run = lane => job.scopeStop || redirected ? {agent: lane.agent, state: 'stopped'} : laneTurn(store, job, {...context, lane, plan, work});
   let results;
   try {
     if (job.sequential) { results = []; for (const lane of lanes) results.push(await run(lane)); }
     else results = await Promise.all(lanes.map(run));
   } finally {
+    delete job.steer;
     job.ctrl.signal.removeEventListener('abort', stopAll);
   }
   job.lanes = null;
@@ -250,6 +260,7 @@ async function runLanes(store, job, lanes, context) {
     store.holdTask?.(job.id, {agent: held.agent, model: held.model || null, resetAt: held.resetAt ?? null, stage: stage.stage, step: index, since: Date.now()});
     return 'waiting_limit';
   }
+  if (redirected && results.every(r=>['stopped','done','interrupted'].includes(r.state))) return 'steered';
   if (results.some(r => r.state === 'stopped')) return 'stopped';
   if (results.some(r => r.state !== 'done')) return 'error';
   return 'next';
@@ -1018,10 +1029,11 @@ async function laneTurn(store, job, {session, stage, index, lineage, decisions, 
       try { scoped = await scopeCheck(store, job, store.pairWork(root).base, lane, stage.role, session.folder); }
       catch (e) { unchecked = e; }
     }
-    const reason = stopped ? (job.scopeStop && !job.ctrl.signal.aborted ? 'Stopped by Relay: ' + job.scopeStop : 'Stopped by you.') : failure.message;
+    const interrupted = stopped && lane.redirected && !job.ctrl.signal.aborted && !job.scopeStop && !unchecked;
+    const reason = interrupted ? 'Interrupted for your correction. Changes already made are kept.' : stopped ? (job.scopeStop && !job.ctrl.signal.aborted ? 'Stopped by Relay: ' + job.scopeStop : 'Stopped by you.') : failure.message;
     const note = scoped ? unrecordedNote(scoped.unrecorded) : '';
-    store.finish(id, stopped ? 'stopped' : 'error', [partial, note].filter(Boolean).join('\n\n'), unchecked ? reason + ' Relay also could not check the folder after this turn: ' + unchecked.message : reason);
-    state.state = stopped ? 'stopped' : 'error';
+    store.finish(id, interrupted ? 'interrupted' : stopped ? 'stopped' : 'error', [partial, note].filter(Boolean).join('\n\n'), unchecked ? reason + ' Relay also could not check the folder after this turn: ' + unchecked.message : reason);
+    state.state = unchecked ? 'error' : interrupted ? 'interrupted' : stopped ? 'stopped' : 'error';
     const found = scoped && violation(scoped);
     if (found) {
       stopForScope(store, job, {stage, index, base: store.pairWork(root).base, now: scoped.now, ...found, agent});

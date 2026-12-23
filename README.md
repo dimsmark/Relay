@@ -38,7 +38,7 @@ For a first look, choose **Read only** and try:
 
 ### Follow work across projects
 
-Different sessions in a project can run together. When another task is running, send a new editing task and choose **Run anyway**, **Add to queue** or **Cancel**. Read-only messages can start without confirmation. The global task limit still applies. Concurrent writers share files, so their changes may conflict and Relay disables Undo and Redo for both tasks. Tasks in one session stay in order.
+Different sessions in a project can run together. When another task is running, send a new editing task and choose **Run anyway**, **Add to queue** or **Cancel**. Read-only messages can start without confirmation. The global task limit applies to automatic starts. Choose **Send now** in the queue or on an Up next card to start a waiting task. Relay asks before sharing files or using an extra slot for this task. Daily spending limits and pauses still apply. Concurrent writers share files, so their changes may conflict and Relay disables Undo and Redo for both tasks. Tasks in one session stay in order.
 
 The **Quest Board** opens by default in desktop windows at least 1150 pixels wide. Use the menus above the Studio to switch projects or sessions. Leave **All projects** selected to keep an eye on background work, or choose **This project** to narrow the board.
 
@@ -214,7 +214,7 @@ node desktop/package-check.mjs
 
 Start with the **[project map](docs/project-structure.md)**, **[desktop build guide](desktop/README.md)**, or **[publishing guide](desktop/PUBLISHING.md)**. More guides are in the **[documentation index](docs/README.md)**.
 
-To investigate token usage, open **Usage & costs → Usage diagnostics**. Relay records local per-call measurements, labels missing usage, and lets you export them. **Settings → Automatic repair rounds** limits repeated collaboration repairs (default: two). Ordinary follow-ups wait for the next turn; choose **Apply immediately** for urgent corrections. See the [usage guide](docs/USAGE-OPTIMIZATION.md) for accounting limits and context-preservation details.
+To investigate token usage, open **Usage & costs → Usage diagnostics**. Relay records local per-call measurements, labels missing usage, and lets you export them. **Settings → Automatic repair rounds** limits repeated collaboration repairs (default: two). For urgent corrections, type your message and choose **Intervene**. You can also choose **Intervene** on a waiting follow-up. Relay interrupts active agent turns, keeps existing edits and continues the same task with your correction. **Stop** ends the task. See the [usage guide](docs/USAGE-OPTIMIZATION.md) for accounting limits and context-preservation details.
 
 Use disposable data for testing. Live-provider checks are opt-in and consume provider quota. Include reproduction steps and relevant versions in bug reports; remove private conversations, credentials, and project paths from shared evidence.
 

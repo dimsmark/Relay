@@ -1,7 +1,7 @@
 import {esc} from './markdown.js';
 import {quotaCovers,quotaUncertain} from './studio-limits.js';
 
-export function createBoard({api,store,center,onPhone,openSession,switchProject,answer,feature,focus,notify,layout}){
+export function createBoard({api,store,sendQueued,center,onPhone,openSession,switchProject,answer,feature,focus,notify,layout}){
   const el=id=>document.getElementById(id);
   const root=el('quests'),stage=el('stage'),toggle=el('questToggle'),split=el('questResize');
   const wide=matchMedia('(min-width:1150px)'),book=el('questHistory');
@@ -47,10 +47,12 @@ export function createBoard({api,store,center,onPhone,openSession,switchProject,
       esc(name+' / '+row.title)+'</small><b>'+esc(row.summary||row.title)+'</b><span>'+
       esc([run?.agent||row.mode,status].filter(Boolean).join(' · ')+progress)+'</span>'+
       (row.total?'<progress max="'+row.total+'" value="'+row.done+'"></progress>':'')+'</button>'+
+      (row.state==='queued'?'<button type="button" data-send-now="'+row.id+'" data-project="'+esc(row.project)+'">Send now</button>':'')+
       (row.key?'<button data-finish="'+index+'">✓ Done</button>':'')+'</article>';
   }
   el('questLanes').onclick=e=>{
     const button=e.target.closest('button');if(!button)return;
+    if(button.dataset.sendNow)return sendQueued(button,Number(button.dataset.sendNow),button.dataset.project);
     if(button.dataset.finish!=null)return save(plans().filter(p=>p.key!==rows[button.dataset.finish].key));
     go(rows[button.dataset.row]);
   };

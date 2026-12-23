@@ -36,6 +36,25 @@ export function createQueue(store, execute, onFinish, {limit=()=>1, held=()=>fal
       try{onFinish?.(job,status);}catch(error){console.error('After task:',error.message);}
     }
   }
+  // A one-off start uses the normal claim and execution path. No persisted priority
+  // or approval is left behind if the user cancels or the running set changes.
+  function sendNow(task,{alongside=[],extra=false,dailyLimit=false}={}){
+    if(task.state!=='queued')return {blocked:'This task is no longer queued.'};
+    if(closing||held())return {blocked:'New starts are paused. Try again when Relay resumes.'};
+    const jobs=main(),peers=jobs.filter(j=>j.projectId===task.projectId);
+    if(!task.side&&peers.some(j=>j.session===task.session))
+      return {blocked:'This session is already running. Wait for it to finish or stop its current task first.'};
+    const full=!free()[task.side?'side':'main'];
+    if(full&&dailyLimit)return {blocked:'A daily spending limit is set. Relay runs one task at a time.'};
+    const conflicts=task.side||task.access==='read'?[]:peers;
+    if((full&&!extra)||conflicts.some(j=>!alongside.includes(j.id))){
+      return {confirm:true,extra:full,peers:conflicts.map(j=>({id:j.id,agent:j.agent,text:j.text.slice(0,110)}))};
+    }
+    const next=store.claimNext(busy(),{only:task.id,alongside});
+    if(!next)return {blocked:'An earlier message in this conversation or a task in another project sharing this folder must finish first.'};
+    run(next).then(drain).catch(error=>console.error('Queue failed:',error.message));
+    return {started:true};
+  }
   // Starts every task that may start now. The returned promise settles once those tasks, and any
   // they make room for, have finished; with nothing to start it settles at once.
   function drain(){
@@ -58,7 +77,7 @@ export function createQueue(store, execute, onFinish, {limit=()=>1, held=()=>fal
     // First main task for callers without a selected session.
     forProject:projectId=>main().find(j=>j.projectId===projectId)??null,
     sides:projectId=>[...running.values()].filter(j=>j.side&&j.projectId===projectId),
-    drain,
+    drain,sendNow,
     close(){closing=true;for(const job of running.values())job.ctrl.abort();}
   };
 }

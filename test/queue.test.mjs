@@ -100,3 +100,51 @@ test('discussion responds to the critique before implementation, using submissio
   assert.ok(!launchArgs('claude','full','').includes('--model'));
   assert.deepEqual(f.db.messages(f.db.sessions()[0].id).slice(1).map(m=>m.stage),['Proposal','Critique','Revised plan','Implementation']);
 });
+
+for(const mode of ['codex','claude'])test(mode+' intervention waits for exit and delivers the correction on the original task',async t=>{
+  const f=fixture(t),first=f.add('Original goal',{mode,access:'project'});
+  const entered=Promise.withResolvers(),exit=Promise.withResolvers(),calls=[];
+  const adapter=async call=>{
+    calls.push(call);
+    if(calls.length===1){
+      call.onUpdate('Work so far','Writing');
+      entered.resolve();
+      await exit.promise;
+      call.signal.throwIfAborted();
+    }
+    return 'Corrected';
+  };
+  const q=createQueue(f.db,job=>runTask(f.db,job,{[mode]:adapter}));
+  const done=q.drain();
+  await entered.promise;
+  const job=q.active;
+  assert.equal(job.steer(),false);
+  const message=f.db.addDirection(job.projectId,first.session,first.task,'Use a blue background');
+  assert.equal(calls[0].signal.aborted,false);
+  assert.equal(job.steer(),true);
+  assert.equal(calls[0].signal.aborted,true);
+  assert.equal(job.ctrl.signal.aborted,false);
+  assert.equal(job.steer(),false);
+  assert.equal(calls.length,1);
+  exit.resolve();await done;
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].access,'project');
+  assert.match(calls[1].prompt,/Use a blue background/);
+  const rows=f.db.messages(first.session);
+  assert.equal(rows.find(m=>m.state==='interrupted').text,'Work so far');
+  assert.equal(rows.find(m=>m.id===message).receipt,rows.at(-1).id);
+  assert.equal(f.db.task(first.task).state,'done');
+  assert.equal(job.steer,undefined);
+});
+
+test('Stop during intervention prevents a replacement turn',async t=>{
+  const f=fixture(t),first=f.add('Stop me');
+  let calls=0;
+  const job={...f.db.claimNext(),ctrl:new AbortController()};
+  const result=await runTask(f.db,job,{codex:async()=>{
+    calls++;
+    f.db.addDirection(job.projectId,first.session,first.task,'Change course');
+    job.steer();job.ctrl.abort();return 'partial';
+  }});
+  assert.equal(result,'stopped');assert.equal(calls,1);
+});
